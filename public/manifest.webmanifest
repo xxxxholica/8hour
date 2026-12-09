@@ -2,7 +2,7 @@
   "name": "8HOUR",
   "short_name": "8HOUR",
   "description": "描き始めてから8時間だけ使える一枚の紙",
-  "start_url": "/",
+  "start_url": "/canvas",
   "scope": "/",
   "display": "standalone",
   "background_color": "#f2ede6",

@@ -4,16 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>8HOUR｜8時間だけ使える一枚の紙</title>
+    <meta
+      name="description"
+      content="描き始めた瞬間から8時間のカウントダウンが始まる、思考の種を受け止めるための一枚の紙。登録不要・ブラウザローカル完結。"
+    />
+    <link rel="canonical" href="https://8hour.hinata.works/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="8HOUR" />
+    <meta property="og:title" content="8HOUR｜8時間だけ使える一枚の紙" />
+    <meta
+      property="og:description"
+      content="描き始めた瞬間から8時間のカウントダウンが始まる、思考の種を受け止めるための一枚の紙。登録不要・ブラウザローカル完結。"
+    />
+    <meta property="og:url" content="https://8hour.hinata.works/" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400&family=Klee+One:wght@400;600&family=Noto+Sans+JP:wght@300;400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;700&family=Noto+Sans+JP:wght@300;400;500&display=swap"
       rel="stylesheet"
     />
-
-    <!-- PWA（iPhoneの「ホーム画面に追加」でアプリ化できるように、ユーザー指示）。
-         オフライン対応（Service Worker）は今回のスコープ外——ホーム画面への
-         追加とスタンドアロン表示のみを目的とする。 -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
@@ -22,18 +31,253 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f2ede6" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#262421" media="(prefers-color-scheme: dark)" />
-    <!-- iOS Safariは今もこの独自metaでしかスタンドアロン起動を認識しないため、
-         標準のmobile-web-app-capableと併記する。status-bar-styleは
-         black-translucentにし、既存のenv(safe-area-inset-top)によるヘッダーの
-         余白計算（style.cssの.app-header参照）にステータスバー分の確保を
-         任せる——アプリ側の設計と重複しないようにするため。 -->
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="8HOUR" />
+    <style>
+      @media (prefers-reduced-motion: no-preference) {
+        @view-transition {
+          navigation: auto;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      width="0"
+      height="0"
+      style="position: absolute; overflow: hidden"
+    >
+      <symbol id="icon-github" viewBox="0 0 24 24">
+        <path
+          d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.53.1.72-.23.72-.51 0-.25-.01-.91-.01-1.79-2.92.63-3.54-1.41-3.54-1.41-.48-1.21-1.17-1.53-1.17-1.53-.95-.65.07-.64.07-.64 1.05.07 1.61 1.08 1.61 1.08.94 1.61 2.46 1.14 3.06.87.1-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.09 1.08-2.82-.11-.27-.47-1.34.1-2.79 0 0 .88-.28 2.89 1.08a10.05 10.05 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.79.67.73 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.71.97.71 1.96 0 1.41-.01 2.55-.01 2.9 0 .28.19.62.73.51A10.502 10.502 0 0 0 22.5 12c0-5.8-4.7-10.5-10.5-10.5Z"
+        />
+      </symbol>
+    </svg>
+    <div class="intro-page">
+      <header class="intro-hero">
+        <div class="intro-brand">
+          <h1 class="intro-title">8HOUR</h1>
+          <p class="intro-subtitle">描き始めてから8時間だけ使える、一枚の紙。</p>
+        </div>
+
+        <div class="intro-hero-actions">
+          <div class="intro-cta-group">
+            <a class="intro-cta" href="/canvas">紙をひらく</a>
+            <a
+              class="intro-cta intro-cta-secondary"
+              href="https://github.com/xxxxholica/8hour"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                <use href="#icon-github" />
+              </svg>
+              <span>GitHub</span>
+            </a>
+          </div>
+          <span class="intro-meta-note">登録不要・デバイスのみ保存</span>
+        </div>
+      </header>
+
+      <main class="intro-main">
+        <section class="intro-feature">
+          <div class="intro-feature-head">
+            <span class="intro-feature-num" aria-hidden="true">01</span>
+            <div class="intro-feature-copy">
+              <h2 class="intro-heading">手描きと Markdown を一枚の紙に</h2>
+              <p class="intro-body">
+                手描きでも Markdown でも、好きな方法で考えをまとめられます。Markdown の上から、ペンやマーカーで図や印を描き足すこともできます。
+              </p>
+            </div>
+          </div>
+
+          <figure class="demo-figure">
+            <div class="demo-stage">
+              <video
+                class="demo-video"
+                data-demo="write"
+                autoplay
+                muted
+                loop
+                playsinline
+                preload="auto"
+                width="960"
+                height="540"
+                poster="/introduce/write-light-poster.webp"
+                aria-label="Markdownの比較表を入力して確定し、シアンマーカーで該当行を引いてから手描きの画面ワイヤー図を描き足すデモ動画"
+              >
+                <source src="/introduce/write-light.webm" type="video/webm" />
+                <source src="/introduce/write-light.mp4" type="video/mp4" />
+              </video>
+            </div>
+            <div class="demo-controls">
+              <button
+                type="button"
+                class="demo-playback-btn"
+                data-playback-toggle="write"
+                data-state="playing"
+                aria-label="手描きとMarkdownのデモを一時停止"
+              >
+                <span class="demo-playback-icon" aria-hidden="true"></span>
+                <span class="demo-playback-text">一時停止</span>
+              </button>
+            </div>
+          </figure>
+        </section>
+
+        <section class="intro-feature">
+          <div class="intro-feature-head">
+            <span class="intro-feature-num" aria-hidden="true">02</span>
+            <div class="intro-feature-copy">
+              <h2 class="intro-heading">描き始めると動き出し、消せば巻き戻る</h2>
+              <p class="intro-body">
+                最初の一筆から8時間のカウントダウンが始まります。爆弾アイコンの長押しで白紙に戻せば、時間はリセットされます。
+              </p>
+            </div>
+          </div>
+
+          <figure class="demo-figure">
+            <div class="demo-stage">
+              <video
+                class="demo-video"
+                data-demo="rewind"
+                autoplay
+                muted
+                loop
+                playsinline
+                preload="metadata"
+                width="960"
+                height="540"
+                poster="/introduce/rewind-light-poster.webp"
+                aria-label="チェックリストと手描きの分岐図が書かれた紙面で、全消去の爆弾ボタンを1.5秒長押しするとメモが消え、残り時間が08:00:00へ巻き戻るデモ動画"
+              >
+                <source src="/introduce/rewind-light.webm" type="video/webm" />
+                <source src="/introduce/rewind-light.mp4" type="video/mp4" />
+              </video>
+            </div>
+            <div class="demo-controls">
+              <button
+                type="button"
+                class="demo-playback-btn"
+                data-playback-toggle="rewind"
+                data-state="playing"
+                aria-label="全消去と時間巻き戻りのデモを一時停止"
+              >
+                <span class="demo-playback-icon" aria-hidden="true"></span>
+                <span class="demo-playback-text">一時停止</span>
+              </button>
+            </div>
+          </figure>
+        </section>
+
+        <section class="intro-feature">
+          <div class="intro-feature-head">
+            <span class="intro-feature-num" aria-hidden="true">03</span>
+            <div class="intro-feature-copy">
+              <h2 class="intro-heading">8時間で閉じる。残す紙だけ画像にして次へ</h2>
+              <p class="intro-body">
+                8時間が経過すると追記はできなくなります。残したい紙だけ右上のボタンから PNG として保存や共有ができ、不要ならそのまま新しい白紙へすぐ切り替えられます。
+              </p>
+            </div>
+          </div>
+
+          <figure class="demo-figure">
+            <div class="demo-stage">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="/introduce/locked-dark.webp" />
+                <source media="(prefers-color-scheme: dark)" srcset="/introduce/locked-dark.png" />
+                <source type="image/webp" srcset="/introduce/locked-light.webp" />
+                <img
+                  class="demo-image"
+                  src="/introduce/locked-light.png"
+                  alt="引用ブロックと番号付きリストが書かれた紙面が00:00:00でロックされ、右上の共有ボタンから紙面だけのPNG画像を共有・保存するウィンドウが開き、左下に新しい紙を始めるボタンが表示されたイメージ"
+                  width="960"
+                  height="540"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </figure>
+        </section>
+
+        <section class="intro-feature">
+          <div class="intro-feature-head">
+            <span class="intro-feature-num" aria-hidden="true">04</span>
+            <div class="intro-feature-copy">
+              <h2 class="intro-heading">ブラウザの中だけで完結。OS の外観に馴染む</h2>
+              <p class="intro-body">
+                あなたが書き留めた内容はサーバーへ送信されません。データはブラウザ内だけに留まり、ダークモードの切り替えは OS の設定に自動で追従します。
+              </p>
+            </div>
+          </div>
+
+          <figure class="demo-figure">
+            <div class="demo-stage">
+              <picture>
+                <source type="image/webp" srcset="/introduce/theme-split.webp" />
+                <img
+                  class="demo-image"
+                  src="/introduce/theme-split.png"
+                  alt="コードブロックと黒・赤・青の3色ペンおよび残り時間が、左半分のライトモードと右半分のダークモードで視認性を保って切り替わる対比イメージ"
+                  width="960"
+                  height="540"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </figure>
+        </section>
+
+        <section class="intro-author">
+          <div class="intro-author-card">
+            <div class="intro-author-header">
+              <picture class="intro-author-avatar-wrap">
+                <source type="image/webp" srcset="/introduce/author.webp" />
+                <img
+                  class="intro-author-avatar"
+                  src="/introduce/author.jpg"
+                  alt=""
+                  width="32"
+                  height="32"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+              <p class="intro-author-meta">
+                <span class="intro-author-name">xxxxholica</span>
+                <span class="intro-author-role">制作者</span>
+              </p>
+            </div>
+            <p class="intro-summary">
+              まとまる前の考えで、いつものドキュメントが散らかるのが気になって作りました。たった一枚の紙が8時間に一度きれいになるので、思いついた端から気負わず書いて、必要な分だけ持ち出したらあとは手放せます。
+            </p>
+          </div>
+        </section>
+      </main>
+
+      <footer class="intro-footer">
+        <a
+          class="intro-footer-link"
+          href="https://hinata.works"
+          target="_blank"
+          rel="noopener noreferrer"
+        >hinata.works</a>
+        <a
+          class="intro-footer-icon-link"
+          href="https://github.com/xxxxholica/8hour"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="GitHub"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <use href="#icon-github" />
+          </svg>
+        </a>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/introduce.ts"></script>
   </body>
 </html>

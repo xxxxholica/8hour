@@ -1,17 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { shareSheet, type ShareSource } from "../src/share";
 
-function makeSource(opts: { hasMemos?: boolean; text?: string } = {}): ShareSource {
+function makeSource(opts: { hasMemos?: boolean } = {}): ShareSource {
   return {
     hasMemos: () => opts.hasMemos ?? true,
     createShareImage: vi.fn(async () => new Blob(["png-bytes"], { type: "image/png" })),
-    getShareText: () => opts.text ?? "",
   };
 }
 
 const FIXED_DATE = new Date(2026, 11, 9, 11, 20, 30);
 
-describe("shareSheet（OS標準共有）", () => {
+describe("shareSheet（画像共有／ダウンロード）", () => {
   it("メモがありファイル共有に対応している場合はPNG画像をWeb Share APIへ渡す", async () => {
     const share = vi.fn(async () => {});
     const canShare = vi.fn(() => true);
@@ -22,8 +21,6 @@ describe("shareSheet（OS標準共有）", () => {
       share,
       canShare,
       downloadBlob,
-      title: "8HOUR",
-      url: "https://example.com/",
       now: () => FIXED_DATE,
     });
 
@@ -36,21 +33,23 @@ describe("shareSheet（OS標準共有）", () => {
     expect(downloadBlob).not.toHaveBeenCalled();
   });
 
-  it("ファイル共有非対応だがテキストがある場合はテキストをWeb Share APIへ渡す", async () => {
+  it("ファイル共有非対応の環境ではPNGダウンロードへフォールバックする", async () => {
     const share = vi.fn(async () => {});
     const canShare = vi.fn(() => false);
-    const source = makeSource({ hasMemos: true, text: "テストメモ" });
+    const downloadBlob = vi.fn();
+    const source = makeSource({ hasMemos: true });
 
     const outcome = await shareSheet(source, {
       share,
       canShare,
-      title: "8HOUR",
-      url: "https://example.com/",
+      downloadBlob,
       now: () => FIXED_DATE,
     });
 
-    expect(outcome).toBe("shared");
-    expect(share).toHaveBeenCalledWith({ title: "8HOUR", text: "テストメモ" });
+    expect(outcome).toBe("downloaded");
+    expect(share).not.toHaveBeenCalled();
+    expect(downloadBlob).toHaveBeenCalledTimes(1);
+    expect(downloadBlob.mock.calls[0][1]).toBe("8hour-20261209-112030.png");
   });
 
   it("Web Share API非対応でメモがある場合はPNGダウンロードへフォールバックする", async () => {
@@ -59,8 +58,6 @@ describe("shareSheet（OS標準共有）", () => {
 
     const outcome = await shareSheet(source, {
       downloadBlob,
-      title: "8HOUR",
-      url: "https://example.com/",
       now: () => FIXED_DATE,
     });
 
@@ -69,33 +66,21 @@ describe("shareSheet（OS標準共有）", () => {
     expect(downloadBlob.mock.calls[0][1]).toBe("8hour-20261209-112030.png");
   });
 
-  it("白紙の場合はタイトルとURLをOS標準共有へ渡す", async () => {
+  it("白紙の場合は画像を生成せずunsupportedを返す", async () => {
     const share = vi.fn(async () => {});
+    const downloadBlob = vi.fn();
     const source = makeSource({ hasMemos: false });
 
     const outcome = await shareSheet(source, {
       share,
-      title: "8HOUR",
-      url: "https://example.com/",
+      downloadBlob,
+      now: () => FIXED_DATE,
     });
 
-    expect(outcome).toBe("shared");
-    expect(share).toHaveBeenCalledWith({ title: "8HOUR", url: "https://example.com/" });
+    expect(outcome).toBe("unsupported");
     expect(source.createShareImage).not.toHaveBeenCalled();
-  });
-
-  it("白紙かつWeb Share API非対応の場合はURLをクリップボードへコピーする", async () => {
-    const copyText = vi.fn(async () => {});
-    const source = makeSource({ hasMemos: false });
-
-    const outcome = await shareSheet(source, {
-      copyText,
-      title: "8HOUR",
-      url: "https://example.com/",
-    });
-
-    expect(outcome).toBe("copied");
-    expect(copyText).toHaveBeenCalledWith("https://example.com/");
+    expect(share).not.toHaveBeenCalled();
+    expect(downloadBlob).not.toHaveBeenCalled();
   });
 
   it("ユーザーが共有シートをキャンセルした場合（AbortError）は例外を投げずcancelledを返す", async () => {
@@ -111,8 +96,6 @@ describe("shareSheet（OS標準共有）", () => {
       share,
       canShare,
       downloadBlob,
-      title: "8HOUR",
-      url: "https://example.com/",
       now: () => FIXED_DATE,
     });
 

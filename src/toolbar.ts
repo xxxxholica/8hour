@@ -93,6 +93,7 @@ export class Toolbar {
   private clearHoldRaf: number | null = null;
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
+  private shareContainer: HTMLElement | null = null;
   private shareBtn: HTMLButtonElement | null = null;
   private shareBusy = false;
   private toolsDisabled = false;
@@ -236,6 +237,8 @@ export class Toolbar {
   }
 
   private buildTopRightBar(options: ToolbarActionOptions): void {
+    this.shareContainer = options.container;
+    this.shareContainer.hidden = true;
     const row = document.createElement("div");
     row.className = "record-grid-trigger-row";
 
@@ -558,6 +561,11 @@ export class Toolbar {
     this.canUndoHistory = canUndo;
     this.canRedoHistory = canRedo;
     this.syncHistoryButtons();
+  }
+
+  setShareVisible(visible: boolean): void {
+    if (!this.shareContainer) return;
+    this.shareContainer.hidden = !visible;
   }
 
   setShareBusy(busy: boolean): void {

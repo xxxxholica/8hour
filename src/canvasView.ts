@@ -1982,17 +1982,6 @@ export class CircularCanvas {
     });
   }
 
-  /** アクティブなテキストメモを時系列順に連結して返す（画像共有非対応ブラウザ向けのフォールバック用）。 */
-  getShareText(): string {
-    return this.store
-      .getActive()
-      .filter((memo) => memo.kind === "text")
-      .sort((a, b) => a.createdAt - b.createdAt)
-      .map((memo) => memo.text)
-      .filter((text) => text.trim().length > 0)
-      .join("\n\n");
-  }
-
   private onPointerMove = (ev: PointerEvent): void => {
     // activePointerIdがnullの間（マウスホバー等、まだ何もつかんでいない）は無視せず
     // 通常通り処理する——1本指ジェスチャー中に限り、それ以外の指の動きを無視する

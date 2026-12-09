@@ -10,7 +10,7 @@ import { Toolbar } from "./toolbar";
 const app = document.querySelector<HTMLDivElement>("#app")!;
 app.innerHTML = `
   <header class="app-header">
-    <div id="record-grid-trigger-slot" class="record-grid-trigger-card top-right-card"></div>
+    <div id="record-grid-trigger-slot" class="record-grid-trigger-card top-right-card" hidden></div>
   </header>
   <main class="app-main">
     <div id="canvas-panel" class="view-panel">
@@ -90,6 +90,7 @@ let toolbarRef: Toolbar | null = null;
 const store = new MemoStore((memos) => {
   const activeCount = memos.filter((m) => m.status === "active").length;
   toolbarRef?.setHistoryState(store.canUndo(), store.canRedo());
+  toolbarRef?.setShareVisible(activeCount > 0);
   if (activeCount > 0 && sheetStartedAt === null) {
     rewindAnim = null;
     sheetStartedAt = Date.now();
@@ -165,6 +166,7 @@ const toolbar = new Toolbar(
 );
 toolbarRef = toolbar;
 toolbar.setHistoryState(store.canUndo(), store.canRedo());
+toolbar.setShareVisible(initialActive.length > 0);
 
 async function handleShare(): Promise<void> {
   canvasView.finishTextEditingIfOpen();
@@ -173,12 +175,9 @@ async function handleShare(): Promise<void> {
     const outcome = await shareSheet({
       hasMemos: () => store.getActive().length > 0,
       createShareImage: () => canvasView.createShareImage(),
-      getShareText: () => canvasView.getShareText(),
     });
     if (outcome === "downloaded") {
       announceStatus("画像を保存しました");
-    } else if (outcome === "copied") {
-      announceStatus("URLをコピーしました");
     }
   } catch {
     announceStatus("共有に失敗しました");
@@ -265,6 +264,7 @@ newSheetBtn.addEventListener("click", () => {
   startTimerRewind(getRemainingMs());
   store.replaceAll([]);
   toolbar.setHistoryState(store.canUndo(), store.canRedo());
+  toolbar.setShareVisible(false);
   sheetStartedAt = null;
   saveSheetStartedAt(null);
   syncSheetLockState();

@@ -1,0 +1,448 @@
+@import "./tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--paper-canvas);
+  color: var(--ink-solid);
+  font-family: var(--font-body);
+  line-height: 1.75;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  background: var(--paper-canvas);
+  color: var(--ink-solid);
+}
+
+.intro-page {
+  --intro-section-gap: clamp(5.25rem, 4.25rem + 2.5vw, 6.25rem);
+
+  max-width: 46rem;
+  margin-inline: auto;
+  padding: max(clamp(5.5rem, 4.25rem + 4vw, 8rem), env(safe-area-inset-top, 0px))
+    max(1.5rem, env(safe-area-inset-right, 0px))
+    max(clamp(3rem, 2.25rem + 1.5vw, 4rem), env(safe-area-inset-bottom, 0px))
+    max(1.5rem, env(safe-area-inset-left, 0px));
+}
+
+/* --- ファーストビュー（タイトル〜CTAを中央に据え、ゆとりを持って導入する） --- */
+.intro-hero {
+  padding-bottom: clamp(2.75rem, 2.25rem + 1.5vw, 3.75rem);
+  margin-bottom: clamp(2.75rem, 2.25rem + 1.5vw, 3.75rem);
+  border-bottom: 1px solid var(--ink-12);
+  text-align: center;
+}
+
+.intro-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.875rem;
+}
+
+.intro-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  /* max / min = 4.5 / 2.75 = 1.64 <= 2.5（200%ズーム準拠） */
+  font-size: clamp(2.75rem, 1.85rem + 4vw, 4.5rem);
+  line-height: 1;
+  letter-spacing: 0.06em;
+  /* 末尾の字間ぶんで視覚中心が左に偏るのを補正 */
+  padding-inline-start: 0.06em;
+  color: var(--ink-95);
+  text-wrap: balance;
+}
+
+.intro-subtitle {
+  margin: 0;
+  font-size: clamp(0.9375rem, 0.88rem + 0.35vw, 1.125rem);
+  font-weight: 400;
+  line-height: 1.65;
+  letter-spacing: 0.04em;
+  color: var(--ink-85);
+  text-wrap: balance;
+}
+
+.intro-hero-actions {
+  /* 8HOUR のディセンダ余白ぶんを含め、キャッチコピーの上下視覚間隔を揃える */
+  margin-top: clamp(1.375rem, 1.15rem + 0.5vw, 1.625rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.875rem;
+}
+
+.intro-cta-group {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 0.75rem;
+}
+
+.intro-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-block-size: 2.875rem;
+  padding: 0.6875rem 1.75rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--ink-solid);
+  background: var(--ink-solid);
+  color: var(--paper-canvas);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-decoration: none;
+  transition:
+    opacity var(--duration-fast) ease,
+    background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    color var(--duration-fast) ease,
+    transform var(--duration-fast) ease;
+}
+
+.intro-cta-secondary {
+  border-color: var(--ink-20);
+  background: transparent;
+  color: var(--ink-85);
+  letter-spacing: 0.04em;
+}
+
+@media (hover: hover) {
+  .intro-cta:hover {
+    opacity: 0.84;
+  }
+
+  .intro-cta-secondary:hover {
+    opacity: 1;
+    border-color: var(--ink-35);
+    background: var(--ink-06);
+    color: var(--ink-solid);
+  }
+}
+
+.intro-cta:active {
+  transform: scale(0.98);
+}
+
+:where(.intro-cta, .demo-playback-btn, a):focus-visible {
+  outline: 2px solid var(--ink-85);
+  outline-offset: 3px;
+}
+
+.intro-meta-note {
+  font-size: var(--text-sm);
+  font-weight: 300;
+  letter-spacing: 0.03em;
+  color: var(--ink-55);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .intro-hero {
+    animation: intro-fade-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes intro-fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+/* --- 本文エリア（4つの柱＋制作者コメントボックス） ------------------- */
+.intro-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--intro-section-gap);
+}
+
+.intro-author-card {
+  padding: clamp(1.25rem, 1.05rem + 0.8vw, 1.5rem) clamp(1.25rem, 1rem + 1vw, 1.625rem);
+  border-radius: 12px;
+  border: 1px solid var(--ink-12);
+  background: color-mix(in oklch, var(--paper-1) 65%, var(--paper-canvas));
+}
+
+.intro-author-header {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.intro-author-avatar-wrap {
+  display: block;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+}
+
+.intro-author-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 1px solid var(--ink-12);
+  object-fit: cover;
+  background: #fff;
+}
+
+.intro-author-meta {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.intro-author-name {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ink-85);
+}
+
+.intro-author-role {
+  font-size: var(--text-2xs);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--ink-55);
+}
+
+.intro-summary {
+  margin: clamp(0.875rem, 0.8rem + 0.25vw, 1rem) 0 0;
+  max-width: 40rem;
+  font-size: clamp(0.9rem, 0.88rem + 0.12vw, 0.9375rem);
+  font-weight: 300;
+  line-height: 1.95;
+  color: var(--ink-85);
+  text-wrap: pretty;
+}
+
+.intro-feature-head {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  align-items: baseline;
+}
+
+.intro-feature-num {
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-size: 1.5rem;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  color: var(--ink-35);
+}
+
+.intro-heading {
+  margin: 0;
+  font-size: clamp(1.0625rem, 0.98rem + 0.4vw, 1.25rem);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.03em;
+  color: var(--ink-95);
+  text-wrap: balance;
+}
+
+.intro-body {
+  margin: 0.625rem 0 0;
+  max-width: 36rem;
+  font-size: 0.875rem;
+  font-weight: 300;
+  line-height: 1.85;
+  color: var(--ink-70);
+  text-wrap: pretty;
+}
+
+/* --- デモ動画・静止画フレーム（紙面になじむ1px枠のみ） --------------- */
+.demo-figure {
+  position: relative;
+  margin: clamp(1.25rem, 1.1rem + 0.4vw, 1.5rem) 0 0;
+  padding: 0;
+}
+
+.demo-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  border: 1px solid var(--ink-12);
+  background: var(--paper-canvas);
+  overflow: hidden;
+}
+
+.demo-video,
+.demo-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 動画フレーム下に置く控えめな再生／一時停止ボタン（WCAG 2.2.2 準拠）
+   セクション間余白の上端に浮かせることで、動画と静止画で次セクションまでの視覚間隔を揃える */
+.demo-controls {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.demo-playback-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-35);
+  min-block-size: 1.5rem;
+  padding: 0.1875rem 0.5rem;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-family: inherit;
+  font-size: var(--text-2xs);
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: color var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .demo-playback-btn:hover {
+    color: var(--ink-85);
+  }
+}
+
+.demo-playback-btn:focus-visible,
+.demo-playback-btn[data-state="paused"] {
+  color: var(--ink-85);
+}
+
+.demo-playback-icon {
+  position: relative;
+  display: block;
+  width: 0.5rem;
+  height: 0.5625rem;
+}
+
+/* 再生中：一時停止マーク（2本の縦棒） */
+.demo-playback-btn[data-state="playing"] .demo-playback-icon::before,
+.demo-playback-btn[data-state="playing"] .demo-playback-icon::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 1.75px;
+  height: 100%;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.demo-playback-btn[data-state="playing"] .demo-playback-icon::before {
+  left: 0.5px;
+}
+
+.demo-playback-btn[data-state="playing"] .demo-playback-icon::after {
+  right: 0.5px;
+}
+
+/* 一時停止中：再生マーク（右向き三角） */
+.demo-playback-btn[data-state="paused"] .demo-playback-icon::before {
+  content: "";
+  position: absolute;
+  top: 0.5px;
+  left: 1px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 4px 0 4px 6.5px;
+  border-color: transparent transparent transparent currentColor;
+}
+
+/* --- フッター（hinata.works と GitHub） ------------------------------ */
+.intro-footer {
+  margin-top: clamp(3.5rem, 2.75rem + 1.5vw, 4.5rem);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+}
+
+.intro-footer-link,
+.intro-footer-icon-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2.25rem;
+  border-radius: var(--radius-full);
+  color: var(--ink-55);
+  text-decoration: none;
+  transition: color var(--duration-fast) ease;
+}
+
+.intro-footer-link {
+  padding: 0.25rem 0.625rem;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+.intro-footer-icon-link {
+  min-inline-size: 2.25rem;
+  padding: 0.25rem;
+}
+
+@media (hover: hover) {
+  .intro-footer-link:hover,
+  .intro-footer-icon-link:hover {
+    color: var(--ink-95);
+  }
+
+  .intro-footer-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+    text-decoration-color: var(--ink-35);
+  }
+}
+
+/* --- モバイル微調整 -------------------------------------------------- */
+@media (max-width: 600px) {
+  .intro-feature-head {
+    grid-template-columns: 2rem minmax(0, 1fr);
+    gap: 0.25rem 0.75rem;
+  }
+
+  .intro-feature-num {
+    font-size: 1.25rem;
+  }
+
+  .demo-stage {
+    border-radius: 10px;
+  }
+
+  .demo-playback-btn {
+    min-block-size: 1.875rem;
+    padding: 0.25rem 0.625rem;
+  }
+
+  .intro-cta {
+    min-block-size: 3rem;
+    padding: 0.75rem 1.5rem;
+  }
+}
