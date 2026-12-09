@@ -1,4 +1,4 @@
-import { boxCorners, circleIntersectsBox, clampToRect, eraseFromStroke, isInsideClamp, restrictTranslation } from "./geometry";
+import { circleIntersectsBox, eraseFromStroke } from "./geometry";
 import { clearHistory, loadHistory, loadMemos, saveHistory, saveMemos } from "./storage";
 import { LINE_HEIGHT_MULTIPLIER } from "./textLayout";
 import type { Memo, MemoStyle, Point, Stroke, TextLayoutMode, TextMemo } from "./types";
@@ -11,7 +11,6 @@ const MAX_UNDO_HISTORY = 50;
 /** undo/redo履歴をlocalStorageへ書き出すまでの待ち時間（ms）。履歴が変わるたびに全体を
  *  書き直すと、ジェスチャーの開始ごとに重くなるため、少し待ってまとめて書く。 */
 const HISTORY_SAVE_DELAY_MS = 400;
-const DEFAULT_CLAMP = (p: Point): Point => clampToRect(p, 1, 1);
 
 /**
  * メモ全体の状態を保持し、既定ではlocalStorageと同期させるストア。
@@ -30,7 +29,7 @@ export class MemoStore {
     this.memos = persistLocally ? loadMemos() : [];
     this.onChange = onChange;
     if (persistLocally) {
-      // undo/redo履歴も、リロード後に引き継ぐ。履歴の寿命は紙と同じ（replaceAll／resetAllで
+      // undo/redo履歴も、リロード後に引き継ぐ。履歴の寿命は紙と同じ（replaceAllで
       // 紙が白紙に戻るときに破棄する）。
       const history = loadHistory();
       this.undoStack = history.undo;
@@ -89,6 +88,14 @@ export class MemoStore {
     if (this.undoStack.length > MAX_UNDO_HISTORY) this.undoStack.shift();
     this.redoStack = [];
     this.scheduleHistorySave();
+  }
+
+  canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  canRedo(): boolean {
+    return this.redoStack.length > 0;
   }
 
   /** 直前の操作を取り消す。取り消せる操作が無ければ何もしない。 */
@@ -263,51 +270,15 @@ export class MemoStore {
   }
 
   /**
-   * メモ全体（手描き・テキストどちらも）を (dx, dy) だけ平行移動する。
-   * 描画可能領域の外にはみ出す移動はrestrictTranslationで制限する。
+   * すべてのメモを消去する。undoで取り消せるよう、直前の状態を履歴に積んだ上で空にする。
+   * すでに空なら何もせずfalseを返す。
    */
-  translateMemo(
-    memoId: string,
-    dx: number,
-    dy: number,
-    clamp: (p: Point) => Point = DEFAULT_CLAMP
-  ): void {
-    const memo = this.memos.find((m) => m.id === memoId);
-    if (!memo || memo.status !== "active") return;
-    if (dx === 0 && dy === 0) return;
-
-    if (memo.kind === "stroke") {
-      const allPoints = memo.strokes.flat();
-      const restricted = restrictTranslation(allPoints, dx, dy, clamp);
-      if (restricted.dx === 0 && restricted.dy === 0) return;
-      memo.strokes = memo.strokes.map((stroke) =>
-        stroke.map((p) => ({ x: p.x + restricted.dx, y: p.y + restricted.dy }))
-      );
-      const first = memo.strokes[0]?.[0];
-      if (first) {
-        memo.x = first.x;
-        memo.y = first.y;
-      }
-    } else {
-      const corners = boxCorners({ x: memo.x, y: memo.y }, memo.boxWidth / 2, memo.boxHeight / 2);
-      if (corners.every((c) => isInsideClamp(c, clamp))) {
-        const restricted = restrictTranslation(corners, dx, dy, clamp);
-        if (restricted.dx === 0 && restricted.dy === 0) return;
-        memo.x += restricted.dx;
-        memo.y += restricted.dy;
-      } else {
-        const moved = clamp({ x: memo.x + dx, y: memo.y + dy });
-        memo.x = moved.x;
-        memo.y = moved.y;
-      }
-    }
-    this.persist();
-  }
-
-  resetAll(): void {
+  clearAll(): boolean {
+    if (this.memos.length === 0) return false;
+    this.snapshotForUndo();
     this.memos = [];
-    this.discardHistory();
     this.persist();
+    return true;
   }
 
   /**

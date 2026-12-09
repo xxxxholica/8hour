@@ -1,7 +1,136 @@
 import type { Memo, Point, Stroke } from "./types";
 
+/** 画面座標などの軸平行な矩形（left <= right, top <= bottom）。 */
+export interface Rect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** 矩形の除外後に残った線分の可視区間（元線分 a→b 上のパラメータ t ∈ [0, 1]）。 */
+export interface ClippedSegment {
+  start: Point;
+  end: Point;
+  tStart: number;
+  tEnd: number;
+}
+
+const SEGMENT_EPS = 1e-9;
+
 export function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/** 点 p が矩形 rect（境界を含む）の内側にあるか。 */
+export function pointInRect(p: Point, rect: Rect): boolean {
+  if (rect.right <= rect.left || rect.bottom <= rect.top) return false;
+  return p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom;
+}
+
+/** 点 p が rects のいずれかの矩形の内側にあるか。 */
+export function pointInAnyRect(p: Point, rects: readonly Rect[]): boolean {
+  return rects.some((r) => pointInRect(p, r));
+}
+
+/**
+ * 線分 a→b が矩形 rect と交差するパラメータ区間 [t0, t1] ⊆ [0, 1]（Liang–Barsky法）。
+ * 交差しない場合は null を返す。
+ */
+function segmentRectInterval(a: Point, b: Point, rect: Rect): [number, number] | null {
+  if (rect.right <= rect.left || rect.bottom <= rect.top) return null;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  let t0 = 0;
+  let t1 = 1;
+
+  if (dx === 0) {
+    if (a.x < rect.left || a.x > rect.right) return null;
+  } else {
+    const tx1 = (rect.left - a.x) / dx;
+    const tx2 = (rect.right - a.x) / dx;
+    t0 = Math.max(t0, Math.min(tx1, tx2));
+    t1 = Math.min(t1, Math.max(tx1, tx2));
+    if (t0 > t1) return null;
+  }
+
+  if (dy === 0) {
+    if (a.y < rect.top || a.y > rect.bottom) return null;
+  } else {
+    const ty1 = (rect.top - a.y) / dy;
+    const ty2 = (rect.bottom - a.y) / dy;
+    t0 = Math.max(t0, Math.min(ty1, ty2));
+    t1 = Math.min(t1, Math.max(ty1, ty2));
+    if (t0 > t1) return null;
+  }
+
+  return [t0, t1];
+}
+
+/**
+ * 線分 a→b から、除外矩形群 rects の内側に入る区間を取り除き、
+ * 外側に残る線分区間を t 昇順で返す。UI要素の当たり判定矩形をまたいで
+ * ドラッグした際に、UI上へ線が描かれたり反対側へ直線で橋渡しされたりするのを防ぐ。
+ */
+export function subtractRectsFromSegment(
+  a: Point,
+  b: Point,
+  rects: readonly Rect[]
+): ClippedSegment[] {
+  if (rects.length === 0) {
+    return [{ start: a, end: b, tStart: 0, tEnd: 1 }];
+  }
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  if (dx === 0 && dy === 0) {
+    return pointInAnyRect(a, rects) ? [] : [{ start: a, end: b, tStart: 0, tEnd: 1 }];
+  }
+
+  const blocked: Array<[number, number]> = [];
+  for (const rect of rects) {
+    const interval = segmentRectInterval(a, b, rect);
+    if (interval && interval[1] - interval[0] > SEGMENT_EPS) {
+      blocked.push(interval);
+    }
+  }
+  if (blocked.length === 0) {
+    return [{ start: a, end: b, tStart: 0, tEnd: 1 }];
+  }
+
+  blocked.sort((u, v) => u[0] - v[0]);
+  const merged: Array<[number, number]> = [blocked[0]];
+  for (let i = 1; i < blocked.length; i++) {
+    const prev = merged[merged.length - 1];
+    const cur = blocked[i];
+    if (cur[0] <= prev[1] + SEGMENT_EPS) {
+      prev[1] = Math.max(prev[1], cur[1]);
+    } else {
+      merged.push([cur[0], cur[1]]);
+    }
+  }
+
+  const visible: ClippedSegment[] = [];
+  let cursor = 0;
+  for (const [bStart, bEnd] of merged) {
+    if (bStart > cursor + SEGMENT_EPS) {
+      visible.push({
+        start: cursor === 0 ? a : { x: a.x + dx * cursor, y: a.y + dy * cursor },
+        end: { x: a.x + dx * bStart, y: a.y + dy * bStart },
+        tStart: cursor,
+        tEnd: bStart,
+      });
+    }
+    cursor = Math.max(cursor, bEnd);
+  }
+  if (1 > cursor + SEGMENT_EPS) {
+    visible.push({
+      start: cursor === 0 ? a : { x: a.x + dx * cursor, y: a.y + dy * cursor },
+      end: b,
+      tStart: cursor,
+      tEnd: 1,
+    });
+  }
+  return visible;
 }
 
 /** 点 p から線分 ab までの最短距離。 */
@@ -53,55 +182,11 @@ export function circleIntersectsBox(
 /**
  * pがclampの境界の内側にあるか。clamp系の関数（clampToRect等）は境界の
  * 内側の点を値そのまま返す実装になっているため、clamp(p)とpを値比較するだけで
- * 内外判定できる（restrictTranslationの内側判定と同じイディオム）。
+ * 内外判定できる。
  */
 export function isInsideClamp(p: Point, clamp: (p: Point) => Point): boolean {
   const clamped = clamp(p);
   return clamped.x === p.x && clamped.y === p.y;
-}
-
-/**
- * 点群（ストロークを構成する全ての点）を (dx, dy) だけ剛体移動しようとしたとき、
- * 移動後に境界の外へ出る点が1つでもあれば、全ての点が境界内に収まる範囲まで
- * 移動量を比例的に縮める（2分探索）。個々の点を境界へ独立にスナップする
- * （clampToRect等をmapで適用する）方式は、境界に近い点ほど個別に丸め込まれて
- * 線全体の形が歪んでしまうため、代わりに移動そのものを制限する
- * ——「ストローク全体が境界内に収まらない移動は行わない」という方針
- * （ユーザー指示）。dx=dy=0、または元々1点も境界内に収まらない状態からの
- * 呼び出しは、移動量0（{dx:0, dy:0}）を返す。
- */
-export function restrictTranslation(
-  points: readonly Point[],
-  dx: number,
-  dy: number,
-  clamp: (p: Point) => Point
-): { dx: number; dy: number } {
-  if (dx === 0 && dy === 0) return { dx: 0, dy: 0 };
-
-  const fits = (t: number): boolean =>
-    points.every((p) => isInsideClamp({ x: p.x + dx * t, y: p.y + dy * t }, clamp));
-
-  if (fits(1)) return { dx, dy };
-  if (!fits(0)) return { dx: 0, dy: 0 };
-
-  let lo = 0;
-  let hi = 1;
-  for (let i = 0; i < 24; i++) {
-    const mid = (lo + hi) / 2;
-    if (fits(mid)) lo = mid;
-    else hi = mid;
-  }
-  return { dx: dx * lo, dy: dy * lo };
-}
-
-/** 中心center・半幅halfWidth・半高halfHeightの矩形の四隅の座標を返す。 */
-export function boxCorners(center: Point, halfWidth: number, halfHeight: number): Point[] {
-  return [
-    { x: center.x - halfWidth, y: center.y - halfHeight },
-    { x: center.x + halfWidth, y: center.y - halfHeight },
-    { x: center.x - halfWidth, y: center.y + halfHeight },
-    { x: center.x + halfWidth, y: center.y + halfHeight },
-  ];
 }
 
 /**

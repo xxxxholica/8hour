@@ -4,11 +4,9 @@ import {
   loadHistory,
   loadMemos,
   loadSheetStartedAt,
-  loadThemePreference,
   saveHistory,
   saveMemos,
   saveSheetStartedAt,
-  saveThemePreference,
 } from "../src/storage";
 import type { Memo } from "../src/types";
 
@@ -257,23 +255,6 @@ describe("sheetStartedAt（8時間タイマー開始時刻）", () => {
   });
 });
 
-describe("themePreference（テーマ設定の保存・復元）", () => {
-  it("未設定または不正値の場合はsystemを返す", () => {
-    expect(loadThemePreference()).toBe("system");
-    localStorage.setItem("themePreference", "invalid");
-    expect(loadThemePreference()).toBe("system");
-  });
-
-  it("light / dark / system を保存してそのまま読み込める", () => {
-    saveThemePreference("dark");
-    expect(loadThemePreference()).toBe("dark");
-    saveThemePreference("light");
-    expect(loadThemePreference()).toBe("light");
-    saveThemePreference("system");
-    expect(loadThemePreference()).toBe("system");
-  });
-});
-
 describe("テキストの配置方式（layout）", () => {
   const baseText = {
     kind: "text",
@@ -305,6 +286,32 @@ describe("テキストの配置方式（layout）", () => {
     );
     for (const memo of loadMemos()) {
       expect(memo.kind === "text" && memo.layout).toBeUndefined();
+    }
+  });
+
+  it("改ざんされた極端な数値（fontSize/lineHeight/boxサイズ）や空のtextLinesは安全な既定値へフォールバックする", () => {
+    localStorage.setItem(
+      "memos",
+      JSON.stringify([
+        {
+          ...baseText,
+          id: "t-tampered",
+          textLines: [],
+          fontSize: 99999,
+          lineHeight: 500,
+          boxWidth: 99999,
+          boxHeight: 99999,
+        },
+      ])
+    );
+    const loaded = loadMemos()[0];
+    expect(loaded.kind).toBe("text");
+    if (loaded.kind === "text") {
+      expect(loaded.textLines).toEqual(["a"]);
+      expect(loaded.fontSize).toBe(24);
+      expect(loaded.lineHeight).toBe(1.4);
+      expect(loaded.boxWidth).toBeLessThan(10);
+      expect(loaded.boxHeight).toBeLessThan(10);
     }
   });
 });

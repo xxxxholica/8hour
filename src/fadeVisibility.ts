@@ -17,12 +17,26 @@ const FADE_TRANSITION_MS = 180;
  */
 export function createFadeVisibility(el: HTMLElement): (show: boolean) => void {
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
+  let showRaf1: number | undefined;
+  let showRaf2: number | undefined;
   return (show: boolean) => {
     clearTimeout(hideTimer);
+    if (showRaf1 !== undefined) {
+      cancelAnimationFrame(showRaf1);
+      showRaf1 = undefined;
+    }
+    if (showRaf2 !== undefined) {
+      cancelAnimationFrame(showRaf2);
+      showRaf2 = undefined;
+    }
     if (show) {
       el.hidden = false;
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => el.classList.add("is-visible"));
+      showRaf1 = requestAnimationFrame(() => {
+        showRaf1 = undefined;
+        showRaf2 = requestAnimationFrame(() => {
+          showRaf2 = undefined;
+          el.classList.add("is-visible");
+        });
       });
     } else {
       el.classList.remove("is-visible");

@@ -118,31 +118,6 @@ export function startNextLine(text: string): string {
   return next ? next.value : `${text}\n`;
 }
 
-/**
- * 配列の要素fromを、スロットslot（0〜要素数、「slot番目の要素の手前」）へ移した
- * 新しい配列を返す。範囲外、または移動前と同じ位置（slot === from / from + 1）の
- * ときはnullを返す。
- */
-export function moveItemToSlot<T>(items: readonly T[], from: number, slot: number): T[] | null {
-  if (from < 0 || from >= items.length || slot < 0 || slot > items.length) return null;
-  if (slot === from || slot === from + 1) return null;
-  const next = [...items];
-  const [moved] = next.splice(from, 1);
-  next.splice(slot > from ? slot - 1 : slot, 0, moved);
-  return next;
-}
-
-/**
- * 段落（改行で区切られた1行）fromを、スロットslot（0〜段落数、「slot番目の段落の手前」）
- * へ移す。移さない場合（範囲外、または移動前と同じ位置）は元のtextをそのまま返す。
- * 番号付きリストは、最上位の階層を1から振り直す（入れ替えても連番が崩れないように）。
- */
-export function reorderParagraphs(text: string, from: number, slot: number): string {
-  const moved = moveItemToSlot(text.split("\n"), from, slot);
-  if (!moved) return text;
-  return renumber({ value: moved.join("\n"), start: 0, end: 0 }, { restartAtOne: true }).value;
-}
-
 /** 末尾の、空・空白・記号だけの行（書きかけの空の項目など）を取り除く。 */
 export function stripTrailingBlankLines(text: string): string {
   const lines = text.split("\n");
@@ -177,19 +152,6 @@ export function continueList(state: EditState): EditState | null {
   const value = state.value.slice(0, state.start) + insertion + state.value.slice(state.start);
   const caret = state.start + insertion.length;
   return renumber({ value, start: caret, end: caret });
-}
-
-/** 行頭が「- 」「* 」になった（スペースを打った直後）とき「・ 」へ変換する。 */
-export function autoConvertBullet(state: EditState): EditState | null {
-  if (state.start !== state.end) return null;
-  const { start: ls } = lineBounds(state.value, state.start);
-  const prefix = state.value.slice(ls, state.start);
-  const m = /^([ 　]*)[-*] $/.exec(prefix);
-  if (!m) return null;
-  const replaced = `${m[1]}・ `;
-  const value = state.value.slice(0, ls) + replaced + state.value.slice(state.start);
-  const caret = ls + replaced.length;
-  return { value, start: caret, end: caret };
 }
 
 /** 記号の直後（本文の先頭）でBackspaceを押したとき、記号だけを消して通常の行に戻す。 */

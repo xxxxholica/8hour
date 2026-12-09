@@ -1,18 +1,11 @@
 import "./style.css";
 import { CircularCanvas } from "./canvasView";
+import type { Rect } from "./geometry";
 import { MemoStore } from "./memoStore";
-import {
-  loadSheetStartedAt,
-  loadThemePreference,
-  saveSheetStartedAt,
-  saveThemePreference,
-  SHEET_DURATION_MS,
-} from "./storage";
-import { applyTheme, isDarkThemeActive } from "./theme";
+import { shareSheet } from "./share";
+import { playExplosionSound, playHoldBeep } from "./sound";
+import { loadSheetStartedAt, saveSheetStartedAt, SHEET_DURATION_MS } from "./storage";
 import { Toolbar } from "./toolbar";
-
-// テーマ（自動/ライト/ダーク）は、他の何よりも先に適用する
-applyTheme(loadThemePreference());
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 app.innerHTML = `
@@ -33,6 +26,7 @@ app.innerHTML = `
     <button type="button" id="new-sheet-btn" class="new-sheet-btn" hidden>新しい紙を始める</button>
     <div id="panel-swatch-slot" class="panel-swatches"></div>
   </footer>
+  <p id="status-live-region" class="visually-hidden" role="status"></p>
 `;
 
 let sheetStartedAt: number | null = loadSheetStartedAt();
@@ -91,8 +85,11 @@ function getDisplayedTimerText(): string {
   return "08:00:00";
 }
 
+let toolbarRef: Toolbar | null = null;
+
 const store = new MemoStore((memos) => {
   const activeCount = memos.filter((m) => m.status === "active").length;
+  toolbarRef?.setHistoryState(store.canUndo(), store.canRedo());
   if (activeCount > 0 && sheetStartedAt === null) {
     rewindAnim = null;
     sheetStartedAt = Date.now();
@@ -122,6 +119,14 @@ const activeToolsPanel = document.querySelector<HTMLDivElement>("#active-tools-p
 const newSheetBtn = document.querySelector<HTMLButtonElement>("#new-sheet-btn")!;
 const colorSwatchSlot = document.querySelector<HTMLDivElement>("#panel-swatch-slot")!;
 const recordGridTriggerSlot = document.querySelector<HTMLDivElement>("#record-grid-trigger-slot")!;
+const statusLiveRegion = document.querySelector<HTMLParagraphElement>("#status-live-region")!;
+
+function announceStatus(message: string): void {
+  statusLiveRegion.textContent = "";
+  requestAnimationFrame(() => {
+    statusLiveRegion.textContent = message;
+  });
+}
 
 const onToolChange = (kind: "tool" | "color") => {
   canvasView.closeWritingSession();
@@ -140,14 +145,49 @@ const toolbar = new Toolbar(
   () => canvasView.redo(),
   {
     container: recordGridTriggerSlot,
-    onToggleDarkMode: () => {
-      const nextPref = isDarkThemeActive() ? "light" : "dark";
-      saveThemePreference(nextPref);
-      applyTheme(nextPref);
+    onShare: () => {
+      void handleShare();
+    },
+    onPrepareClearAll: () => {
+      canvasView.finishTextEditingIfOpen();
+    },
+    onClearHoldBeep: (progress) => {
+      playHoldBeep(progress);
+    },
+    onClearAll: () => {
+      if (sheetLocked) return false;
+      if (!canvasView.detonateClearAll()) return false;
+      playExplosionSound();
+      announceStatus("すべてのメモを消去しました");
+      return true;
     },
   }
 );
+toolbarRef = toolbar;
+toolbar.setHistoryState(store.canUndo(), store.canRedo());
 
+async function handleShare(): Promise<void> {
+  canvasView.finishTextEditingIfOpen();
+  toolbar.setShareBusy(true);
+  try {
+    const outcome = await shareSheet({
+      hasMemos: () => store.getActive().length > 0,
+      createShareImage: () => canvasView.createShareImage(),
+      getShareText: () => canvasView.getShareText(),
+    });
+    if (outcome === "downloaded") {
+      announceStatus("画像を保存しました");
+    } else if (outcome === "copied") {
+      announceStatus("URLをコピーしました");
+    }
+  } catch {
+    announceStatus("共有に失敗しました");
+  } finally {
+    toolbar.setShareBusy(false);
+  }
+}
+
+// OSのダーク／ライト設定が動的に切り替わったとき、スワッチやペン先色を即座に同期する。
 window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", () => {
   toolbar.syncThemeState();
 });
@@ -188,10 +228,26 @@ function measureChromeInsets(): { top: number; bottom: number } {
   return { top, bottom };
 }
 
+// 現在画面上に表示されているUI要素の当たり判定矩形を返す。
+// ペン・マーカー描画時にこれらの矩形範囲を描画対象から外すために使う。
+function getVisibleUiRects(): Rect[] {
+  const rects: Rect[] = [];
+  for (const el of [activeToolsPanel, colorSwatchSlot, recordGridTriggerSlot, newSheetBtn]) {
+    if (el.hidden) continue;
+    if (el.dataset.visible === "false" || el.getAttribute("aria-hidden") === "true") continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    rects.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+  }
+  return rects;
+}
+
 const canvasView = new CircularCanvas(canvasWrap, store, getToolState, {
   getTextAreaInsetsPx: measureChromeInsets,
+  getUiExclusionRects: getVisibleUiRects,
   onAutoTextToolStart: () => toolbar.activateTextTool(),
   getBackgroundTimerText: () => getDisplayedTimerText(),
+  onTextLimitHit: () => announceStatus("紙の下端に達したためこれ以上入力できません"),
 });
 
 let sheetLocked = false;
@@ -208,6 +264,7 @@ function syncSheetLockState(): void {
 newSheetBtn.addEventListener("click", () => {
   startTimerRewind(getRemainingMs());
   store.replaceAll([]);
+  toolbar.setHistoryState(store.canUndo(), store.canRedo());
   sheetStartedAt = null;
   saveSheetStartedAt(null);
   syncSheetLockState();

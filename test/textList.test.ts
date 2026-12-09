@@ -1,15 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  autoConvertBullet,
   backspaceAtMarker,
   continueList,
   indentLines,
   isBlankText,
-  moveItemToSlot,
   outdentLines,
   parseListLine,
   renumber,
-  reorderParagraphs,
   startNextLine,
   stripTrailingBlankLines,
   toggleMarker,
@@ -79,19 +76,6 @@ describe("continueList（Shift+Enterでの改行）", () => {
     expect(continueList(at("ふつう|"))).toBeNull();
     expect(continueList(at("|・ a"))).toBeNull();
     expect(continueList({ value: "・ abc", start: 2, end: 4 })).toBeNull();
-  });
-});
-
-describe("autoConvertBullet", () => {
-  it("行頭の「- 」「* 」を「・ 」へ変換する", () => {
-    expect(show(autoConvertBullet(at("- |")))).toBe("・ |");
-    expect(show(autoConvertBullet(at("a\n* |")))).toBe("a\n・ |");
-    expect(show(autoConvertBullet(at("　- |")))).toBe("　・ |");
-  });
-
-  it("行の途中の「- 」や、文章の続きは変換しない", () => {
-    expect(autoConvertBullet(at("a - |"))).toBeNull();
-    expect(autoConvertBullet(at("-|"))).toBeNull();
   });
 });
 
@@ -196,38 +180,5 @@ describe("startNextLine（既存メモの続きを書き始める）", () => {
   it("最後の行がリストの項目なら、次の項目の記号も入れる", () => {
     expect(startNextLine("・ a\n・ b")).toBe("・ a\n・ b\n・ ");
     expect(startNextLine("1. a\n2. b")).toBe("1. a\n2. b\n3. ");
-  });
-});
-
-describe("reorderParagraphs（行の入れ替え）", () => {
-  const text = "a\nb\nc\nd";
-
-  it("下の行を上のスロットへ、上の行を下のスロットへ移す", () => {
-    expect(reorderParagraphs(text, 2, 0)).toBe("c\na\nb\nd");
-    expect(reorderParagraphs(text, 0, 3)).toBe("b\nc\na\nd");
-    expect(reorderParagraphs(text, 0, 4)).toBe("b\nc\nd\na");
-    expect(reorderParagraphs(text, 3, 1)).toBe("a\nd\nb\nc");
-  });
-
-  it("元と同じ位置（自分の手前・直後）や範囲外は何もしない", () => {
-    expect(reorderParagraphs(text, 1, 1)).toBe(text);
-    expect(reorderParagraphs(text, 1, 2)).toBe(text);
-    expect(reorderParagraphs(text, 9, 0)).toBe(text);
-    expect(reorderParagraphs(text, 1, 9)).toBe(text);
-  });
-
-  it("番号付きリストは、入れ替えたあとも1から連番に振り直す", () => {
-    expect(reorderParagraphs("1. a\n2. b\n3. c", 2, 0)).toBe("1. c\n2. a\n3. b");
-  });
-
-  it("箇条書きの記号や、空行はそのまま動く", () => {
-    expect(reorderParagraphs("・ a\n\n・ b", 2, 0)).toBe("・ b\n・ a\n");
-  });
-
-  it("moveItemToSlotは配列要素を指定スロットへ移動し、無変更や範囲外ではnullを返す", () => {
-    expect(moveItemToSlot(["a", "b", "c"], 0, 3)).toEqual(["b", "c", "a"]);
-    expect(moveItemToSlot(["a", "b", "c"], 1, 1)).toBeNull();
-    expect(moveItemToSlot(["a", "b", "c"], 1, 2)).toBeNull();
-    expect(moveItemToSlot(["a", "b", "c"], -1, 0)).toBeNull();
   });
 });

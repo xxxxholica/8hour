@@ -2,7 +2,7 @@ import { isDarkThemeActive } from "./theme";
 
 /**
  * 無地の紙面背景。中心を原点にtranslate済みのコンテキストに対して呼ぶ。
- * ライトモード時は真っ白（#ffffff）、ダークモード時は暗い紙色で画面全体を塗る。
+ * ライトモード時は暖かみのある紙色（#f2ede6）、ダークモード時は暗い紙色で画面全体を塗る。
  */
 
 const PAPER_LIGHT = "#f2ede6";

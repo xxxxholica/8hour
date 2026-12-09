@@ -1,19 +1,32 @@
 import { createFadeVisibility } from "./fadeVisibility";
 import { ICONS } from "./icons";
+import { playSwitchSound } from "./sound";
 import { DEFAULT_FONT_SIZE_STEP, FONT_SIZE_STEPS } from "./textLayout";
-import { DEFAULT_LIGHT_INK, isDarkThemeActive, resolveInkColor } from "./theme";
+import { DEFAULT_LIGHT_INK, resolveInkColor } from "./theme";
 import { PEN_LINE_WIDTH } from "./toolStyle";
 import type { DrawTool } from "./types";
 
-interface TopRightBarOptions {
+interface ToolbarActionOptions {
   container: HTMLElement;
-  onToggleDarkMode?: () => void;
+  onShare?: () => void;
+  onPrepareClearAll?: () => void;
+  onClearHoldBeep?: (progress: number) => void;
+  onClearAll?: () => boolean;
 }
 
-export type ToolbarTool = DrawTool | "eraser" | "text" | "move" | "none";
+export type ToolbarTool = DrawTool | "eraser" | "text" | "none";
 type SelectableTool = Exclude<ToolbarTool, "none">;
 
 const DEFAULT_ERASER_RADIUS = 16;
+const CLEAR_HOLD_DURATION_MS = 1500;
+const CLEAR_HOLD_BEEP_TIMES_MS = [0, 300, 580, 820, 1020, 1190, 1340];
+const CLEAR_HOLD_CANCEL_MARGIN_PX = 16;
+const CLEAR_ALL_LABEL = "全消去";
+
+function formatHoldRemaining(remainingMs: number): string {
+  const clamped = Math.max(0, Math.min(CLEAR_HOLD_DURATION_MS, remainingMs));
+  return `${(clamped / 1000).toFixed(1)}s`;
+}
 
 interface InkPreset {
   id: string;
@@ -33,26 +46,25 @@ const MARKER_PRESET_INKS: InkPreset[] = [
   { id: "yellow", label: "イエロー", color: "oklch(90% 0.1 95)" },
 ];
 
-const TOOL_ORDER: SelectableTool[] = ["pen", "marker", "eraser", "text", "move"];
+const TOOL_ORDER: SelectableTool[] = ["pen", "marker", "eraser", "text"];
 const TOOL_LABEL: Record<ToolbarTool, string> = {
   pen: "ペン",
   marker: "マーカー",
   text: "テキスト",
-  move: "移動・並べ替え",
   eraser: "消しゴム",
   none: "道具なし",
 };
 
 /**
- * 左下の道具バー: ペン／マーカー／消しゴム／テキスト／選択の切り替えと
- * 取り消し（戻る）を1列のピルにまとめて扱う。
+ * 左下の道具バー: ペン／マーカー／消しゴム／テキストの切り替えと
+ * 戻る・やり直す・全削除（爆弾）を1列のピルにまとめて扱う。
  *
- * 右上の独立ピル（#record-grid-trigger-slot）には、エクスポート・
- * ダークモード切替・日付の切り替え（◀ [曜日バッジ] ▶）をまとめて配置する。
+ * 右上の独立ピル（#record-grid-trigger-slot）には、OS標準の共有を呼び出す
+ * 共有ボタンを配置する。
  *
- * 右下のカラーバー（colorSwatchContainer、#panel-swatch-slot）は、
+ * カラーバー（colorSwatchContainer、#panel-swatch-slot）は、
  * 色を使う道具（ペン・マーカー・テキスト）を選択した時にアニメーション付きで
- * 表示し、それ以外の時は非表示にする。
+ * 表示し、それ以外の時は非表示にする。PCでは右下、モバイルでは左上に配置する。
  */
 export class Toolbar {
   private el: HTMLElement;
@@ -61,16 +73,32 @@ export class Toolbar {
   private onChange?: (kind: "tool" | "color") => void;
   private onUndo?: () => void;
   private onRedo?: () => void;
-  private onToggleDarkMode?: () => void;
+  private onShare?: () => void;
+  private onPrepareClearAll?: () => void;
+  private onClearHoldBeep?: (progress: number) => void;
+  private onClearAll?: () => boolean;
   private tool: ToolbarTool = "none";
   private drawColor: string = DEFAULT_LIGHT_INK;
   private markerColor: string = MARKER_PRESET_INKS[0].color;
 
   private toolButtons = new Map<ToolbarTool, HTMLButtonElement>();
+  private clearAllBtn!: HTMLButtonElement;
+  private clearAllTooltip!: HTMLSpanElement;
+  private setClearAllTooltipVisible!: (show: boolean) => void;
+  private clearAllMouseHovered = false;
+  private clearHoldActive = false;
+  private clearHoldPointerId: number | null = null;
+  private clearHoldStartTime = 0;
+  private clearHoldNextBeepIdx = 0;
+  private clearHoldRaf: number | null = null;
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
-  private darkModeBtn: HTMLButtonElement | null = null;
-  private darkModeIconSlot: HTMLSpanElement | null = null;
+  private shareBtn: HTMLButtonElement | null = null;
+  private shareBusy = false;
+  private toolsDisabled = false;
+  private canUndoHistory = false;
+  private canRedoHistory = false;
+  private bombMotionTimer: number | null = null;
 
   private presetButtons: HTMLButtonElement[] = [];
   private lastSwatchPaletteMode: "pen" | "marker" | null = null;
@@ -80,14 +108,17 @@ export class Toolbar {
     onChange?: (kind: "tool" | "color") => void,
     onUndo?: () => void,
     onRedo?: () => void,
-    options?: TopRightBarOptions
+    options?: ToolbarActionOptions
   ) {
     this.container = container;
     this.colorSwatchContainer = colorSwatchContainer;
     this.onChange = onChange;
     this.onUndo = onUndo;
     this.onRedo = onRedo;
-    this.onToggleDarkMode = options?.onToggleDarkMode;
+    this.onShare = options?.onShare;
+    this.onPrepareClearAll = options?.onPrepareClearAll;
+    this.onClearHoldBeep = options?.onClearHoldBeep;
+    this.onClearAll = options?.onClearAll;
 
     this.el = document.createElement("div");
     this.el.className = "toolbar";
@@ -147,7 +178,11 @@ export class Toolbar {
       btn.className = "toolbar-btn";
       btn.setAttribute("aria-label", TOOL_LABEL[tool]);
       btn.innerHTML = ICONS[tool];
-      btn.addEventListener("click", () => this.setTool(this.tool === tool ? "none" : tool));
+      btn.addEventListener("click", () => {
+        const nextTool = this.tool === tool ? "none" : tool;
+        this.setTool(nextTool);
+        playSwitchSound();
+      });
       this.attachToolTooltip(btn, TOOL_LABEL[tool]);
       this.toolButtons.set(tool, btn);
       pill.appendChild(btn);
@@ -173,19 +208,22 @@ export class Toolbar {
     this.redoBtn = redoBtn;
     pill.appendChild(redoBtn);
 
+    const clearAllBtn = document.createElement("button");
+    clearAllBtn.type = "button";
+    clearAllBtn.className = "toolbar-btn toolbar-btn--bomb";
+    clearAllBtn.setAttribute("aria-label", CLEAR_ALL_LABEL);
+    clearAllBtn.setAttribute("aria-description", "1.5秒間長押しするとすべてのメモを消去します");
+    clearAllBtn.innerHTML = ICONS.bomb;
+    this.clearAllBtn = clearAllBtn;
+    this.setupClearAllButton(clearAllBtn);
+    pill.appendChild(clearAllBtn);
+
     tools.appendChild(pill);
   }
 
-  /** ダークモード切替時やOSのカラースキーム変化時に呼び出し、アイコンおよび
-   *  黒インクのスワッチ・ペン先表示色を現在のモードに合わせて更新する。 */
+  /** OSのカラースキーム変化時に呼び出し、黒インクのスワッチ・ペン先表示色を
+   *  現在のモードに合わせて更新する。 */
   syncThemeState(): void {
-    const dark = isDarkThemeActive();
-    if (this.darkModeIconSlot) {
-      this.darkModeIconSlot.innerHTML = dark ? ICONS.lightMode : ICONS.darkMode;
-    }
-    if (this.darkModeBtn) {
-      this.darkModeBtn.setAttribute("aria-pressed", String(dark));
-    }
     this.syncSwatch();
   }
 
@@ -197,26 +235,23 @@ export class Toolbar {
     }
   }
 
-  private buildTopRightBar(options: TopRightBarOptions): void {
+  private buildTopRightBar(options: ToolbarActionOptions): void {
     const row = document.createElement("div");
     row.className = "record-grid-trigger-row";
 
-    // ダークモード切替ボタン（1クリックでライト⇔ダークを即座に切り替える）。
-    const darkModeBtn = document.createElement("button");
-    darkModeBtn.type = "button";
-    darkModeBtn.className = "toolbar-btn";
-    darkModeBtn.setAttribute("aria-label", "ダークモード切替");
-    const darkModeIconSlot = document.createElement("span");
-    darkModeIconSlot.className = "toolbar-btn-icon-slot";
-    darkModeBtn.appendChild(darkModeIconSlot);
-    darkModeBtn.addEventListener("click", () => {
-      this.onToggleDarkMode?.();
-      this.syncThemeState();
+    // OS標準の共有シートを呼び出す共有ボタン。
+    const shareBtn = document.createElement("button");
+    shareBtn.type = "button";
+    shareBtn.className = "toolbar-btn";
+    shareBtn.setAttribute("aria-label", "共有");
+    shareBtn.innerHTML = ICONS.share;
+    shareBtn.addEventListener("click", () => {
+      if (this.shareBusy) return;
+      this.onShare?.();
     });
-    this.attachToolTooltip(darkModeBtn, "ダークモード");
-    this.darkModeBtn = darkModeBtn;
-    this.darkModeIconSlot = darkModeIconSlot;
-    row.appendChild(darkModeBtn);
+    this.attachToolTooltip(shareBtn, "共有");
+    this.shareBtn = shareBtn;
+    row.appendChild(shareBtn);
 
     options.container.appendChild(row);
   }
@@ -248,7 +283,11 @@ export class Toolbar {
       btn.addEventListener("pointerdown", keepFocus);
       btn.addEventListener("mousedown", keepFocus);
       btn.addEventListener("click", () => {
-        this.setActiveColor(this.activePresetInks()[i].color);
+        const nextColor = this.activePresetInks()[i].color;
+        if (nextColor !== this.getColor()) {
+          playSwitchSound();
+        }
+        this.setActiveColor(nextColor);
         this.syncSwatch();
         this.onChange?.("color");
       });
@@ -310,14 +349,231 @@ export class Toolbar {
     markerBtn?.style.setProperty("--marker-tip-color", this.markerColor);
   }
 
+  private setupClearAllButton(btn: HTMLButtonElement): void {
+    const tooltip = document.createElement("span");
+    tooltip.className = "icon-popover tool-tooltip";
+    tooltip.textContent = CLEAR_ALL_LABEL;
+    tooltip.hidden = true;
+    btn.appendChild(tooltip);
+    const setVisible = createFadeVisibility(tooltip);
+    this.clearAllTooltip = tooltip;
+    this.setClearAllTooltipVisible = setVisible;
+
+    btn.addEventListener("pointerenter", (ev) => {
+      if (ev.pointerType !== "mouse") return;
+      this.clearAllMouseHovered = true;
+      if (!this.clearHoldActive) {
+        tooltip.textContent = CLEAR_ALL_LABEL;
+        setVisible(true);
+      }
+    });
+    btn.addEventListener("pointerleave", () => {
+      this.clearAllMouseHovered = false;
+      if (!this.clearHoldActive) {
+        setVisible(false);
+      }
+    });
+    btn.addEventListener("contextmenu", (ev) => ev.preventDefault());
+
+    btn.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      this.onPrepareClearAll?.();
+      if (this.toolsDisabled) return;
+      try {
+        btn.setPointerCapture(ev.pointerId);
+      } catch {
+        // Synthetic events or unsupported environments may reject pointer capture.
+      }
+      this.startClearHold(ev.pointerId);
+    });
+    btn.addEventListener("pointermove", (ev) => {
+      if (!this.clearHoldActive || this.clearHoldPointerId !== ev.pointerId) return;
+      const r = btn.getBoundingClientRect();
+      const outside =
+        ev.clientX < r.left - CLEAR_HOLD_CANCEL_MARGIN_PX ||
+        ev.clientX > r.right + CLEAR_HOLD_CANCEL_MARGIN_PX ||
+        ev.clientY < r.top - CLEAR_HOLD_CANCEL_MARGIN_PX ||
+        ev.clientY > r.bottom + CLEAR_HOLD_CANCEL_MARGIN_PX;
+      if (outside) this.cancelClearHold();
+    });
+    const endPointerHold = (ev: PointerEvent) => {
+      if (!this.clearHoldActive || this.clearHoldPointerId !== ev.pointerId) return;
+      this.cancelClearHold();
+    };
+    btn.addEventListener("pointerup", endPointerHold);
+    btn.addEventListener("pointercancel", endPointerHold);
+    btn.addEventListener("lostpointercapture", endPointerHold);
+
+    btn.addEventListener("keydown", (ev) => {
+      if (ev.key !== " " && ev.key !== "Enter") return;
+      ev.preventDefault();
+      if (ev.repeat || this.clearHoldActive) return;
+      this.onPrepareClearAll?.();
+      if (this.toolsDisabled) return;
+      this.startClearHold(null);
+    });
+    btn.addEventListener("keyup", (ev) => {
+      if ((ev.key === " " || ev.key === "Enter") && this.clearHoldActive && this.clearHoldPointerId === null) {
+        this.cancelClearHold();
+      }
+    });
+    btn.addEventListener("blur", () => {
+      if (this.clearHoldActive) this.cancelClearHold();
+    });
+
+    window.addEventListener("blur", () => {
+      if (this.clearHoldActive) this.cancelClearHold();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden" && this.clearHoldActive) {
+        this.cancelClearHold();
+      }
+    });
+  }
+
+  private startClearHold(pointerId: number | null): void {
+    if (this.clearHoldActive) this.cancelClearHold();
+    this.clearHoldActive = true;
+    this.clearHoldPointerId = pointerId;
+    this.clearHoldStartTime = performance.now();
+    this.clearHoldNextBeepIdx = 1;
+    this.clearAllBtn.classList.add("is-holding");
+    this.clearAllBtn.style.setProperty("--hold-progress", "0");
+    this.clearAllTooltip.textContent = formatHoldRemaining(CLEAR_HOLD_DURATION_MS);
+    this.setClearAllTooltipVisible(true);
+    // 押下直後（ユーザー操作イベント内）に最初のビープを鳴らし、iOS Safari等のAudioContextも同時に解放する。
+    this.onClearHoldBeep?.(0);
+
+    const tick = () => {
+      if (!this.clearHoldActive) return;
+      const elapsed = performance.now() - this.clearHoldStartTime;
+      const remaining = CLEAR_HOLD_DURATION_MS - elapsed;
+      if (remaining <= 0) {
+        this.completeClearHold();
+        return;
+      }
+      while (
+        this.clearHoldNextBeepIdx < CLEAR_HOLD_BEEP_TIMES_MS.length &&
+        elapsed >= CLEAR_HOLD_BEEP_TIMES_MS[this.clearHoldNextBeepIdx]
+      ) {
+        const progress = CLEAR_HOLD_BEEP_TIMES_MS[this.clearHoldNextBeepIdx] / CLEAR_HOLD_DURATION_MS;
+        this.onClearHoldBeep?.(progress);
+        this.clearHoldNextBeepIdx++;
+      }
+      this.clearAllBtn.style.setProperty("--hold-progress", String(Math.min(1, elapsed / CLEAR_HOLD_DURATION_MS)));
+      this.clearAllTooltip.textContent = formatHoldRemaining(remaining);
+      this.clearHoldRaf = requestAnimationFrame(tick);
+    };
+    this.clearHoldRaf = requestAnimationFrame(tick);
+  }
+
+  private resetClearHoldState(): void {
+    const pointerId = this.clearHoldPointerId;
+    this.clearHoldActive = false;
+    this.clearHoldPointerId = null;
+    this.clearHoldNextBeepIdx = 0;
+    if (this.clearHoldRaf !== null) {
+      cancelAnimationFrame(this.clearHoldRaf);
+      this.clearHoldRaf = null;
+    }
+    this.clearAllBtn.classList.remove("is-holding");
+    this.clearAllBtn.style.removeProperty("--hold-progress");
+    if (pointerId !== null) {
+      try {
+        if (this.clearAllBtn.hasPointerCapture?.(pointerId)) {
+          this.clearAllBtn.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore if capture was already released.
+      }
+    }
+  }
+
+  private cancelClearHold(): void {
+    if (!this.clearHoldActive) return;
+    this.resetClearHoldState();
+    if (this.clearAllMouseHovered) {
+      this.clearAllTooltip.textContent = CLEAR_ALL_LABEL;
+      this.setClearAllTooltipVisible(true);
+    } else {
+      this.setClearAllTooltipVisible(false);
+    }
+  }
+
+  private completeClearHold(): void {
+    if (!this.clearHoldActive) return;
+    this.resetClearHoldState();
+    this.setClearAllTooltipVisible(false);
+    if (this.toolsDisabled) return;
+    if (this.onClearAll?.()) {
+      this.triggerBombMotion();
+    }
+  }
+
+  private triggerBombMotion(): void {
+    if (this.bombMotionTimer !== null) {
+      window.clearTimeout(this.bombMotionTimer);
+      this.bombMotionTimer = null;
+    }
+    this.clearAllBtn.classList.remove("is-exploding");
+    // 連続押下でもCSSアニメーションを先頭から再生するためリフローを挟む。
+    void this.clearAllBtn.offsetWidth;
+    this.clearAllBtn.classList.add("is-exploding");
+    this.bombMotionTimer = window.setTimeout(() => {
+      this.clearAllBtn.classList.remove("is-exploding");
+      this.bombMotionTimer = null;
+    }, 380);
+  }
+
+  private syncClearAllButton(): void {
+    if (this.toolsDisabled) {
+      this.clearAllBtn.setAttribute("aria-disabled", "true");
+    } else {
+      this.clearAllBtn.removeAttribute("aria-disabled");
+    }
+  }
+
+  private syncHistoryButtons(): void {
+    if (this.toolsDisabled || !this.canUndoHistory) {
+      this.undoBtn.setAttribute("aria-disabled", "true");
+    } else {
+      this.undoBtn.removeAttribute("aria-disabled");
+    }
+    if (this.toolsDisabled || !this.canRedoHistory) {
+      this.redoBtn.setAttribute("aria-disabled", "true");
+    } else {
+      this.redoBtn.removeAttribute("aria-disabled");
+    }
+  }
+
   private syncAll(): void {
     this.syncPill();
     this.syncThemeState();
     this.syncFollowerCard();
+    this.syncClearAllButton();
+    this.syncHistoryButtons();
+  }
+
+  setHistoryState(canUndo: boolean, canRedo: boolean): void {
+    this.canUndoHistory = canUndo;
+    this.canRedoHistory = canRedo;
+    this.syncHistoryButtons();
+  }
+
+  setShareBusy(busy: boolean): void {
+    this.shareBusy = busy;
+    if (!this.shareBtn) return;
+    if (busy) {
+      this.shareBtn.setAttribute("aria-disabled", "true");
+    } else {
+      this.shareBtn.removeAttribute("aria-disabled");
+    }
   }
 
   setToolsDisabled(disabled: boolean): void {
+    this.toolsDisabled = disabled;
     if (disabled) {
+      this.cancelClearHold();
       this.setTool("none");
     }
     for (const btn of this.toolButtons.values()) {
@@ -325,6 +581,8 @@ export class Toolbar {
     }
     this.undoBtn.disabled = disabled;
     this.redoBtn.disabled = disabled;
+    this.syncClearAllButton();
+    this.syncHistoryButtons();
   }
 
   activateTextTool(): void {
@@ -333,6 +591,9 @@ export class Toolbar {
 
   /** 選んでいる道具を解除する（道具なしの状態へ戻す）。Escapeキー用。 */
   clearTool(): void {
-    if (this.tool !== "none") this.setTool("none");
+    if (this.tool !== "none") {
+      this.setTool("none");
+      playSwitchSound();
+    }
   }
 }

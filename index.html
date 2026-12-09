@@ -19,7 +19,9 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#f2ede6" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f2ede6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#262421" media="(prefers-color-scheme: dark)" />
     <!-- iOS Safariは今もこの独自metaでしかスタンドアロン起動を認識しないため、
          標準のmobile-web-app-capableと併記する。status-bar-styleは
          black-translucentにし、既存のenv(safe-area-inset-top)によるヘッダーの

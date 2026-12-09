@@ -4,11 +4,17 @@ import {
   computeMemoDisplayOffset,
   distance,
   isInsideClamp,
+  pointInAnyRect,
   pointNearStrokes,
+  subtractRectsFromSegment,
+  type Rect,
 } from "./geometry";
-import { drawRadialGlow, renderMemoAt, rowTextBaseline } from "./memoRenderer";
+import { preloadMarkdownSanitizer, safeSetMarkdownHtml, safeSetMarkdownHtmlSync } from "./markdown";
+import { renderMemoAt } from "./memoRenderer";
 import type { MemoStore } from "./memoStore";
 import { drawRuledPaper } from "./paper";
+import { playLimitSound, playSwitchSound, playUndoSound } from "./sound";
+import { fitTextToLimit } from "./textLimit";
 import {
   fontPxForRender,
   groupRowsByParagraph,
@@ -23,12 +29,10 @@ import {
   TEXT_FONT_FAMILY,
 } from "./textLayout";
 import {
-  autoConvertBullet,
   backspaceAtMarker,
   continueList,
   indentLines,
   isBlankText,
-  moveItemToSlot,
   outdentLines,
   renumber,
   startNextLine,
@@ -41,8 +45,6 @@ import { REFERENCE_RADIUS } from "./toolStyle";
 import type { ToolbarTool } from "./toolbar";
 import type { Memo, Point, TextMemo } from "./types";
 
-const TRACE_GLOW = "oklch(22% 0.012 55 / 0.14)";
-const TRACE_GLOW_DARK = "oklch(92% 0.006 75 / 0.18)";
 const ERASER_CURSOR = "oklch(22% 0.012 55 / 0.3)";
 const ERASER_CURSOR_DARK = "oklch(92% 0.006 75 / 0.4)";
 /** 消しゴムの当たり範囲プレビュー円の内側の塗り。以前は輪郭線のみで内側が
@@ -106,12 +108,26 @@ interface ToolState {
 }
 
 interface DrawState {
-  mode: "idle" | "drawing" | "erasing" | "moving" | "pinching";
+  mode: "idle" | "drawing" | "erasing" | "pinching";
   activeMemoId: string | null;
-  /** 移動道具でドラッグ中のメモID。ドラッグ中はポインタが動くたびに差分移動を積む。 */
-  movingMemoId: string | null;
   idleTimer: number | null;
   lastPoint: Point | null;
+}
+
+interface ExplosionParticle {
+  angle: number;
+  startDist: number;
+  endDist: number;
+  size: number;
+  color: string;
+  kind: "dot" | "spark";
+}
+
+interface ExplosionAnim {
+  origin: Point;
+  startTime: number;
+  durationMs: number;
+  particles: ExplosionParticle[];
 }
 
 /**
@@ -131,8 +147,12 @@ interface CircularCanvasOptions {
    *  下端のUI（ツールバー・カラーバー等）が占める高さ（画面px、キャンバスの上端／下端
    *  から測る）。省略時は0。 */
   getTextAreaInsetsPx?: () => { top: number; bottom: number };
+  /** ペン・マーカーの描画対象から除外する、現在画面に表示されているUI要素の当たり判定矩形（viewport座標）。 */
+  getUiExclusionRects?: () => Rect[];
   /** キャンバス中央の背景に大きく描くタイマー文字列（例："08:00:00"）。 */
   getBackgroundTimerText?: () => string;
+  /** テキスト入力が紙の下端（書き込み上限）に達して制限されたときの通知コールバック。 */
+  onTextLimitHit?: () => void;
 }
 
 interface TimerSlotAnim {
@@ -148,6 +168,28 @@ interface TimerSlotAnim {
 export class CircularCanvas {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  /** 確定済みテキストメモをサニタイズ済みMarkdownとして表示するDOMオーバーレイ層。 */
+  private markdownLayer: HTMLDivElement;
+  /** テキスト入力が紙の書き込み上限に達したときに表示する下端ライン＋控えめな通知。 */
+  private textLimitFeedbackEl: HTMLDivElement;
+  private textLimitFeedbackTimer: number | null = null;
+  private textLimitNudgeTimer: number | null = null;
+  private lastTextLimitFeedbackAt = 0;
+  private lastTextLimitAnnounceAt = 0;
+  private cleanupTextMeasure: (() => void) | null = null;
+  private markdownItems = new Map<
+    string,
+    {
+      el: HTMLDivElement;
+      renderedText: string;
+      lastTransform: string;
+      lastFontSize: string;
+      lastLineHeight: string;
+      lastMaxWidth: string;
+      lastColor: string;
+      lastTextAlign: string;
+    }
+  >();
   private dpr = Math.max(1, window.devicePixelRatio || 1);
   private resizeObserver: ResizeObserver;
   /** フレーム形状・サイズ計算・縁取りの描画をまとめて持つ（canvasView.tsが
@@ -156,7 +198,6 @@ export class CircularCanvas {
   private state: DrawState = {
     mode: "idle",
     activeMemoId: null,
-    movingMemoId: null,
     idleTimer: null,
     lastPoint: null,
   };
@@ -173,28 +214,8 @@ export class CircularCanvas {
   /** モバイルの行モード編集中に、キーボード直上へ出すアイコンツールバー
    *  （リストの記号・インデント・確定）。編集を終えるとnullへ戻す。 */
   private textEditorToolbar: HTMLElement | null = null;
-  /** 移動道具で、複数行の行モードのメモの1行（段落）をつかんでドラッグしている間の状態
-   *  （Notionのように、行をドラッグ＆ドロップして入れ替える）。しきい値を超えて動くまで
-   *  （activeがfalseの間）は何も変わらない。slotは、離したときに行が入るすき間
-   *  （0〜段落数、「slot番目の段落の手前」）。 */
-  private lineDrag: {
-    from: number;
-    start: Point;
-    pointer: Point;
-    active: boolean;
-    slot: number;
-    /** つかんだ行の、折り返し済みの行。ドラッグ中の見た目（ゴースト）に使う。 */
-    rows: string[];
-    /** つかんだ行のインク色。 */
-    color: string;
-    /** ドラッグ表示の基準左端・幅・フォントサイズ・行間倍率。 */
-    left: number;
-    width: number;
-    fontSize: number;
-    lineHeight: number;
-    /** 各スロットの境界のy座標（表示オフセット反映済みの正規化座標）。長さは段落数+1。 */
-    slotYs: number[];
-  } | null = null;
+  /** 全削除（爆弾ボタン）直後にキャンバス上で短く表示する爆発モーションの状態。 */
+  private explosionAnim: ExplosionAnim | null = null;
   private applyEditingTextColor: ((nextColor: string) => void) | null = null;
   /** 開いているtext-editor-overlayを、フレームの状態（centerPx/scale/viewPan）が
    *  変わるたびに正しい画面位置へ再配置するための関数（openTextEditorが設定・
@@ -264,8 +285,12 @@ export class CircularCanvas {
    *  ズームと誤認されないようonGlobalPointerUpでpreventDefaultするために使う。 */
   private tapGesturePeakCount = 0;
   private getTextAreaInsetsPx: (() => { top: number; bottom: number }) | undefined;
+  private getUiExclusionRects: (() => Rect[]) | undefined;
   private onAutoTextToolStart: (() => void) | undefined;
   private getBackgroundTimerText: (() => string) | undefined;
+  private onTextLimitHit: (() => void) | undefined;
+  private lastDrawScreenPoint: Point | null = null;
+  private strokeBrokenByUi = false;
   private locked = false;
 
   setLocked(locked: boolean): void {
@@ -290,13 +315,26 @@ export class CircularCanvas {
     this.store = store;
     this.getToolState = getToolState;
     this.getTextAreaInsetsPx = options.getTextAreaInsetsPx;
+    this.getUiExclusionRects = options.getUiExclusionRects;
     this.onAutoTextToolStart = options.onAutoTextToolStart;
     this.getBackgroundTimerText = options.getBackgroundTimerText;
+    this.onTextLimitHit = options.onTextLimitHit;
     this.canvas = document.createElement("canvas");
     this.canvas.className = "circle-canvas";
     this.canvas.style.fontVariantNumeric = "lining-nums tabular-nums";
     this.canvas.style.fontFeatureSettings = '"lnum" 1, "tnum" 1';
     this.container.appendChild(this.canvas);
+    this.markdownLayer = document.createElement("div");
+    this.markdownLayer.className = "markdown-memo-layer";
+    this.container.appendChild(this.markdownLayer);
+    this.textLimitFeedbackEl = document.createElement("div");
+    this.textLimitFeedbackEl.className = "text-limit-feedback";
+    this.textLimitFeedbackEl.setAttribute("aria-hidden", "true");
+    const limitLabel = document.createElement("span");
+    limitLabel.className = "text-limit-feedback-label";
+    limitLabel.textContent = "紙の下端に達しました";
+    this.textLimitFeedbackEl.appendChild(limitLabel);
+    this.container.appendChild(this.textLimitFeedbackEl);
     const ctx = this.canvas.getContext("2d");
     if (!ctx) throw new Error("2D canvas context is not available");
     this.ctx = ctx;
@@ -418,17 +456,18 @@ export class CircularCanvas {
     const flow = this.findFlowMemo();
     if (flow && flow.color !== this.getToolState().color) {
       const area = this.lineTextArea();
-      const offset = this.memoDisplayOffset(flow);
       const pitch = lineRowPitch(flow.fontSize, flow.lineHeight ?? LINE_HEIGHT_MULTIPLIER);
+      const nextY = this.getTextMemoBottomNorm(flow) + pitch * 0.25;
+      const snappedTop = Math.max(Math.ceil(area.top / pitch) * pitch, snapToRowTop(nextY, pitch));
+      if (snappedTop + pitch > area.bottom + 1e-6) {
+        this.triggerTextLimitFeedback();
+        return;
+      }
       const nextPrefix = startNextLine(flow.text).slice(flow.text.length + 1);
       const initial = nextPrefix || typed ? nextPrefix + (typed ?? "") : undefined;
       // 下端ちょうどだと浮動小数点の誤差で上の行に丸められることがあるため、次の行の
       // 中ほどを指す（openTextEditorが行の上端へ揃える）。
-      this.openTextEditor(
-        { x: area.left, y: flow.y + offset.y + flow.boxHeight / 2 + pitch * 0.25 },
-        null,
-        initial
-      );
+      this.openTextEditor({ x: area.left, y: nextY }, null, initial);
       return;
     }
     if (flow) {
@@ -499,22 +538,74 @@ export class CircularCanvas {
     this.store.snapshotForUndo();
   }
 
-  private hitTestMemo(p: Point): Memo | null {
+  /** 表示中のMarkdownテキストメモの実DOM矩形を正規化座標で返す。未描画・非表示時は null。 */
+  private getRenderedTextRectNorm(
+    memo: TextMemo
+  ): { left: number; top: number; right: number; bottom: number; width: number; height: number } | null {
+    const entry = this.markdownItems.get(memo.id);
+    if (!entry || entry.el.hidden) return null;
+    const r = entry.el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    const tl = this.toNormalizedRaw(r.left, r.top);
+    const br = this.toNormalizedRaw(r.right, r.bottom);
+    return {
+      left: tl.x,
+      top: tl.y,
+      right: br.x,
+      bottom: br.y,
+      width: Math.max(0, br.x - tl.x),
+      height: Math.max(0, br.y - tl.y),
+    };
+  }
+
+  /** テキストメモの実効高さ（正規化単位）。Markdownレンダリング後の高さがboxHeightを上回る場合も考慮する。 */
+  private getTextMemoHeightNorm(memo: TextMemo): number {
+    const rendered = this.getRenderedTextRectNorm(memo);
+    return rendered ? Math.max(memo.boxHeight, rendered.height) : memo.boxHeight;
+  }
+
+  /** テキストメモの下端Y座標（正規化単位）。Markdown見出し等でDOM高さがboxHeightより大きい場合も考慮する。 */
+  private getTextMemoBottomNorm(memo: TextMemo): number {
+    const offset = this.memoDisplayOffset(memo);
+    const baseBottom = memo.y + offset.y + memo.boxHeight / 2;
+    const rendered = this.getRenderedTextRectNorm(memo);
+    return rendered ? Math.max(baseBottom, rendered.bottom) : baseBottom;
+  }
+
+  private hitTestMemo(p: Point, clientPoint?: Point): Memo | null {
     const threshold = HIT_THRESHOLD_PX / this.effectiveScale();
     for (const memo of this.store.getActive()) {
       const offset = this.memoDisplayOffset(memo);
       const localP = offset.x === 0 && offset.y === 0 ? p : { x: p.x - offset.x, y: p.y - offset.y };
       if (memo.kind === "stroke") {
         if (pointNearStrokes(localP, memo.strokes, threshold)) return memo;
-      } else if (
-        circleIntersectsBox(localP, threshold, {
-          x: memo.x,
-          y: memo.y,
-          width: memo.boxWidth,
-          height: memo.boxHeight,
-        })
-      ) {
-        return memo;
+      } else {
+        if (clientPoint) {
+          const entry = this.markdownItems.get(memo.id);
+          if (entry && !entry.el.hidden) {
+            const r = entry.el.getBoundingClientRect();
+            if (
+              r.width > 0 &&
+              r.height > 0 &&
+              clientPoint.x >= r.left - HIT_THRESHOLD_PX &&
+              clientPoint.x <= r.right + HIT_THRESHOLD_PX &&
+              clientPoint.y >= r.top - HIT_THRESHOLD_PX &&
+              clientPoint.y <= r.bottom + HIT_THRESHOLD_PX
+            ) {
+              return memo;
+            }
+          }
+        }
+        if (
+          circleIntersectsBox(localP, threshold, {
+            x: memo.x,
+            y: memo.y,
+            width: memo.boxWidth,
+            height: memo.boxHeight,
+          })
+        ) {
+          return memo;
+        }
       }
     }
     return null;
@@ -556,6 +647,18 @@ export class CircularCanvas {
     const raw = this.toNormalizedRaw(ev.clientX, ev.clientY);
     if (!isInsideClamp(raw, this.inputClamp())) return;
 
+    const tool = this.getToolState().tool;
+    // 道具なし（選択中の道具をもう一度押して解除した状態、toolbar.ts
+    // setTool参照）の間は、キャンバスへの描画・消去・移動操作を一切
+    // 受け付けない（ユーザー指示）——いずれかの道具を選び直すまでの
+    // 待機状態として扱う。
+    if (tool === "none") return;
+
+    const screenPoint = { x: ev.clientX, y: ev.clientY };
+    if ((tool === "pen" || tool === "marker") && pointInAnyRect(screenPoint, this.getUiExclusionRects?.() ?? [])) {
+      return;
+    }
+
     // 指がキャンバス外に多少はみ出してもmove/upを確実に拾えるようにする
     // （pointerdown/moveはcanvas要素、pointerup/cancelはwindowという非対称な
     // 登録なので、captureで一本化しておく）。
@@ -567,12 +670,6 @@ export class CircularCanvas {
     this.activePointerId = ev.pointerId;
     const p = raw;
 
-    const tool = this.getToolState().tool;
-    // 道具なし（選択中の道具をもう一度押して解除した状態、toolbar.ts
-    // setTool参照）の間は、キャンバスへの描画・消去・移動操作を一切
-    // 受け付けない（ユーザー指示）——いずれかの道具を選び直すまでの
-    // 待機状態として扱う。
-    if (tool === "none") return;
     // 新しいジェスチャーの開始（issue #89のundo/redo、undoSnapshotTaken参照）。
     this.undoSnapshotTaken = false;
 
@@ -582,31 +679,7 @@ export class CircularCanvas {
       return;
     }
 
-    const hitMemo = this.hitTestMemo(p);
-
-    if (tool === "move") {
-      // 移動道具：既存のメモに触れた場合だけドラッグを開始する。何もない場所をタップしても
-      // 新規作成はしない（道具の役割を「動かすだけ」に絞るため）
-      if (hitMemo) {
-        this.state.mode = "moving";
-        // 複数行の行モードのメモは、つかんだ行をドラッグして入れ替える（メモ自体は動かさない）。
-        if (hitMemo.kind === "text") {
-          // テキストは位置を自由に動かせない（文章の流れから外れてしまうため）。できるのは
-          // 行の入れ替えだけ。入れ替えられない（1行だけ・空行・旧バージョンの自由配置）
-          // ときは何もしない。
-          const paragraphIndex = this.lineParagraphAt(hitMemo, p);
-          if (paragraphIndex === null) {
-            this.state.mode = "idle";
-            return;
-          }
-          this.startLineDrag(paragraphIndex, p);
-          return;
-        }
-        this.state.movingMemoId = hitMemo.id;
-        this.state.lastPoint = p;
-      }
-      return;
-    }
+    const hitMemo = this.hitTestMemo(p, screenPoint);
 
     if (tool === "text") {
       // 既存のテキストメモに触れた場合は編集を開く。
@@ -623,6 +696,8 @@ export class CircularCanvas {
 
     // ペン・マーカー：既存メモの上に重なっても常に新規描画のみを行う。
     this.state.mode = "drawing";
+    this.lastDrawScreenPoint = screenPoint;
+    this.strokeBrokenByUi = false;
     this.ensureUndoSnapshot();
     if (this.state.activeMemoId) {
       this.store.startStroke(this.state.activeMemoId, p);
@@ -675,7 +750,7 @@ export class CircularCanvas {
 
     if (this.pinchPointers.size === 2) {
       ev.preventDefault();
-      if (this.getToolState().tool === "move") {
+      if (this.getToolState().tool === "none") {
         this.beginPinch();
       }
     }
@@ -766,13 +841,9 @@ export class CircularCanvas {
     };
   }
 
-  /** 1本指ジェスチャー（描画・消しゴム・移動）の後始末。onPointerUpと
+  /** 1本指ジェスチャー（描画・消しゴム）の後始末。onPointerUpと
    *  「2本目の指が乗って途中でピンチに切り替わった」場合の両方から呼ぶ。 */
   private endSinglePointerGesture(cancelled = false): void {
-    if (this.lineDrag) {
-      if (!cancelled) this.finishLineDrag();
-      this.lineDrag = null;
-    }
     if (this.state.mode === "erasing" && !cancelled) {
       this.reflowLineMemos();
     }
@@ -786,8 +857,9 @@ export class CircularCanvas {
       this.scheduleSessionClose();
     }
     this.state.mode = "idle";
-    this.state.movingMemoId = null;
     this.state.lastPoint = null;
+    this.lastDrawScreenPoint = null;
+    this.strokeBrokenByUi = false;
   }
 
   /** ページ上のすべての行モードのテキストメモから、段落（改行区切りの1行）を上から順に集める。 */
@@ -816,107 +888,12 @@ export class CircularCanvas {
   }
 
   /**
-   * 行モードのメモのうち、タップ位置pにある行（段落）の通し番号（ページ全体での番号）を返す。
-   * ページ全体で1行しか無い・行モードでない・空行をつかんだ・データが食い違っている場合はnull。
-   */
-  private lineParagraphAt(memo: TextMemo, p: Point): number | null {
-    if (memo.layout !== "line") return null;
-    const flow = this.collectFlowParagraphs();
-    if (!flow || flow.paragraphs.length < 2) return null;
-    const groups = groupRowsByParagraph(memo.text, memo.textLines);
-    if (!groups) return null;
-    const pitch = lineRowPitch(memo.fontSize, memo.lineHeight ?? LINE_HEIGHT_MULTIPLIER);
-    const offset = this.memoDisplayOffset(memo);
-    const top = memo.y + offset.y - memo.boxHeight / 2;
-    const row = Math.min(memo.textLines.length - 1, Math.max(0, Math.floor((p.y - top) / pitch)));
-    const paragraphs = memo.text.split("\n");
-    let rowsSoFar = 0;
-    for (let i = 0; i < groups.length; i++) {
-      rowsSoFar += groups[i].length;
-      if (row < rowsSoFar) {
-        if (paragraphs[i].trim() === "") return null;
-        const globalIdx = flow.paragraphs.findIndex((item) => item.memoId === memo.id && item.localIndex === i);
-        return globalIdx >= 0 ? globalIdx : null;
-      }
-    }
-    return null;
-  }
-
-  /** 行（段落）のドラッグ＆ドロップを始める（まだ動かしておらず、メモは何も変わらない）。 */
-  private startLineDrag(paragraphIndex: number, p: Point): void {
-    const flow = this.collectFlowParagraphs();
-    if (!flow) return;
-    const first = flow.memos[0];
-    const fontSize = first.fontSize;
-    const lineHeight = first.lineHeight ?? LINE_HEIGHT_MULTIPLIER;
-    const pitch = lineRowPitch(fontSize, lineHeight);
-    const firstOffset = this.memoDisplayOffset(first);
-    const left = first.x + firstOffset.x - first.boxWidth / 2;
-    const top = first.y + firstOffset.y - first.boxHeight / 2;
-    const width = Math.max(...flow.memos.map((m) => m.boxWidth));
-    const slotYs = [top];
-    for (const item of flow.paragraphs) {
-      slotYs.push(slotYs[slotYs.length - 1] + item.rows.length * pitch);
-    }
-    const target = flow.paragraphs[paragraphIndex];
-    if (!target) return;
-    this.lineDrag = {
-      from: paragraphIndex,
-      start: p,
-      pointer: p,
-      active: false,
-      slot: paragraphIndex,
-      rows: target.rows,
-      color: target.color,
-      left,
-      width,
-      fontSize,
-      lineHeight,
-      slotYs,
-    };
-  }
-
-  /** ドラッグ中のポインタ位置から、行が入るすき間（slot）を更新する。 */
-  private updateLineDrag(p: Point): void {
-    const d = this.lineDrag;
-    if (!d) return;
-    d.pointer = p;
-    if (!d.active) {
-      // 小さな手ぶれ・単なるタップでは入れ替えを始めない。
-      if (distance(p, d.start) * this.effectiveScale() < 4) return;
-      d.active = true;
-    }
-    let best = 0;
-    for (let k = 1; k < d.slotYs.length; k++) {
-      if (Math.abs(d.slotYs[k] - p.y) < Math.abs(d.slotYs[best] - p.y)) best = k;
-    }
-    d.slot = best;
-  }
-
-  /** 行をドロップした位置に合わせて、ページ全体の行の並びを入れ替える（異なる色のブロック間も移動可能）。 */
-  private finishLineDrag(): void {
-    const d = this.lineDrag;
-    if (!d || !d.active) return;
-    const flow = this.collectFlowParagraphs();
-    if (!flow) return;
-    const next = moveItemToSlot(
-      flow.paragraphs.map((item) => ({ text: item.text, color: item.color })),
-      d.from,
-      d.slot
-    );
-    if (!next) return;
-    this.ensureUndoSnapshot();
-    this.applyFlowParagraphs(flow.memos, next, { restartAtOne: true });
-  }
-
-  /**
    * ページ上の行モードの段落と色の並びから、連続する同色の段落をテキストメモにまとめ直し、
    * 書き込み領域の上端から隙間なく縦に積み直す（番号付きリストの連番も全体をまたいで振り直す）。
    */
   private applyFlowParagraphs(
     existingMemos: TextMemo[],
-    items: { text: string; color: string }[],
-    options: { restartAtOne?: boolean } = {}
+    items: { text: string; color: string }[]
   ): void {
     const trimmed = [...items];
     while (trimmed.length > 0 && isBlankText(trimmed[trimmed.length - 1].text)) {
@@ -927,7 +904,7 @@ export class CircularCanvas {
       return;
     }
     const combinedText = trimmed.map((it) => it.text).join("\n");
-    const renumberedLines = renumber({ value: combinedText, start: 0, end: 0 }, options).value.split("\n");
+    const renumberedLines = renumber({ value: combinedText, start: 0, end: 0 }).value.split("\n");
 
     const runs: { color: string; texts: string[] }[] = [];
     for (let i = 0; i < trimmed.length; i++) {
@@ -965,7 +942,11 @@ export class CircularCanvas {
         lineHeight
       );
       const position = { x: left + width / 2, y: currentTop + height / 2 };
-      currentTop += height;
+      const existingTarget = i < existingMemos.length ? existingMemos[i] : null;
+      currentTop +=
+        existingTarget && existingTarget.text === runText
+          ? Math.max(height, this.getTextMemoHeightNorm(existingTarget))
+          : height;
 
       if (i < existingMemos.length) {
         const target = existingMemos[i];
@@ -1054,12 +1035,19 @@ export class CircularCanvas {
       const offset = this.memoDisplayOffset(memo);
       const localCenter = { x: center.x - offset.x, y: center.y - offset.y };
       const top = memo.y - memo.boxHeight / 2;
+      const left = memo.x - memo.boxWidth / 2;
+      const rendered = this.getRenderedTextRectNorm(memo);
+      const totalRows = groups.reduce((sum, g) => sum + g.length, 0);
+      const effectiveHeight = rendered ? Math.max(memo.boxHeight, rendered.height) : memo.boxHeight;
+      const effectiveWidth = rendered ? Math.max(memo.boxWidth, rendered.width) : memo.boxWidth;
+      const rowStep = totalRows > 0 ? effectiveHeight / totalRows : pitch;
+      const boxCenterX = left + effectiveWidth / 2;
       const touched: boolean[] = [];
       let row = 0;
       for (const g of groups) {
         let hit = false;
         for (let r = 0; r < g.length; r++, row++) {
-          const rowBox = { x: memo.x, y: top + (row + 0.5) * pitch, width: memo.boxWidth, height: pitch };
+          const rowBox = { x: boxCenterX, y: top + (row + 0.5) * rowStep, width: effectiveWidth, height: rowStep };
           if (circleIntersectsBox(localCenter, radius, rowBox)) hit = true;
         }
         touched.push(hit);
@@ -1079,41 +1067,130 @@ export class CircularCanvas {
     }
   }
 
-  /** ドラッグ中の行（ポインタに追従する半透明のゴースト）と、ドロップ先を示す線を描く。
-   *  中心を原点にtranslate/scale済みのコンテキストに対して呼ぶ。 */
-  private renderLineDrag(ctx: CanvasRenderingContext2D, radius: number, dark: boolean): void {
-    const d = this.lineDrag;
-    if (!d || !d.active) return;
+  /** 全削除（爆弾ボタン）直後の短い爆発モーション（リング＋インク片の拡散）を描く。 */
+  private renderExplosion(ctx: CanvasRenderingContext2D, r: number, dark: boolean): void {
+    const anim = this.explosionAnim;
+    if (!anim) return;
+    const rawT = (performance.now() - anim.startTime) / anim.durationMs;
+    if (rawT >= 1) {
+      this.explosionAnim = null;
+      return;
+    }
+    const t = Math.max(0, rawT);
+    const eased = 1 - Math.pow(1 - t, 3);
+    const alpha = Math.pow(1 - t, 1.5);
+    const ox = anim.origin.x * r;
+    const oy = anim.origin.y * r;
 
-    // ドロップ先を示す線（行と行のすき間）。
-    const indicatorY = d.slotYs[d.slot] * radius;
     ctx.save();
-    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
-    ctx.strokeStyle = dark ? "oklch(75% 0.12 250)" : "oklch(58% 0.17 250)";
-    ctx.lineWidth = 2.5 / this.viewZoom;
-    ctx.lineCap = "round";
+
+    // 目に優しい穏やかな拡散リング（フラッシュしない）
+    const ringRadius = (0.04 + eased * 0.44) * r;
+    ctx.strokeStyle = dark
+      ? `oklch(68% 0.11 24 / ${(alpha * 0.34).toFixed(3)})`
+      : `oklch(53% 0.125 24 / ${(alpha * 0.3).toFixed(3)})`;
+    ctx.lineWidth = Math.max(0.75, (2.2 * (1 - t)) / this.viewZoom);
     ctx.beginPath();
-    ctx.moveTo((d.left - 0.02) * radius, indicatorY);
-    ctx.lineTo((d.left + Math.max(d.width, 0.5) + 0.02) * radius, indicatorY);
+    ctx.arc(ox, oy, ringRadius, 0, Math.PI * 2);
     ctx.stroke();
 
-    // ポインタに追従するゴースト。
-    const fontPx = fontPxForRender(d.fontSize, radius);
-    const rowHeight = fontPx * d.lineHeight;
-    ctx.globalAlpha = 0.6;
-    ctx.fillStyle = resolveInkColor(d.color, dark);
-    ctx.font = `${fontPx}px ${TEXT_FONT_FAMILY}`;
-    ctx.textAlign = "left";
-    const rowBaseline = rowTextBaseline(ctx, rowHeight);
-    ctx.textBaseline = rowBaseline.baseline;
-    const x = (d.left + (d.pointer.x - d.start.x)) * radius;
-    let y = d.pointer.y * radius - (d.rows.length * rowHeight) / 2 + rowBaseline.offset;
-    for (const row of d.rows) {
-      ctx.fillText(row, x, y);
-      y += rowHeight;
+    // インク色と落ち着いた赤の細かなパーティクルが短く弾けて消える
+    for (const p of anim.particles) {
+      const dist = (p.startDist + (p.endDist - p.startDist) * eased) * r;
+      const x = ox + Math.cos(p.angle) * dist;
+      const y = oy + Math.sin(p.angle) * dist;
+      const radiusPx = Math.max(0.6, (p.size * (1 - t * 0.65)) / this.viewZoom);
+      ctx.globalAlpha = alpha * 0.78;
+      if (p.kind === "spark") {
+        const len = radiusPx * 2.8;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(1, radiusPx * 0.75);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x - Math.cos(p.angle) * len * 0.5, y - Math.sin(p.angle) * len * 0.5);
+        ctx.lineTo(x + Math.cos(p.angle) * len * 0.5, y + Math.sin(p.angle) * len * 0.5);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(x, y, radiusPx, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
+  }
+
+  /**
+   * 紙の書き込み可能領域の下端に達して文字入力が制限されたときの感覚フィードバック
+   * （下端ライン＋控えめな表示、入力欄の微細なバウンス、控えめな突き当たり音、対応端末での短い振動）。
+   * キー長押し等で連続発火しても煩わしくならないよう音・振動は間引く。
+   */
+  private triggerTextLimitFeedback(customClientY?: number): void {
+    const now = performance.now();
+    const shouldPulseSensory = now - this.lastTextLimitFeedbackAt >= 220;
+    if (shouldPulseSensory) {
+      this.lastTextLimitFeedbackAt = now;
+      playLimitSound();
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        try {
+          navigator.vibrate(14);
+        } catch {
+          // ユーザー操作外や未対応環境でのエラーは無視する
+        }
+      }
+    }
+
+    if (now - this.lastTextLimitAnnounceAt >= 1500) {
+      this.lastTextLimitAnnounceAt = now;
+      this.onTextLimitHit?.();
+    }
+
+    const area = this.lineTextArea();
+    const scale = this.effectiveScale();
+    const baseX = this.canvas.offsetLeft + this.frame.centerPx.x + this.viewPan.x;
+    const baseY = this.canvas.offsetTop + this.frame.centerPx.y + this.viewPan.y;
+    const leftPx = Math.max(12, baseX + area.left * scale);
+    const rightPx = Math.min(this.frame.width - 12, baseX + area.right * scale);
+    const areaBottomPx = baseY + area.bottom * scale;
+    let rawTopPx = areaBottomPx;
+    if (customClientY !== undefined) {
+      const containerTop = this.container.getBoundingClientRect().top;
+      rawTopPx = Math.min(areaBottomPx, customClientY - containerTop);
+    }
+    const topPx = Math.max(24, Math.min(this.frame.height - 16, rawTopPx));
+
+    this.textLimitFeedbackEl.style.left = `${leftPx.toFixed(1)}px`;
+    this.textLimitFeedbackEl.style.width = `${Math.max(40, rightPx - leftPx).toFixed(1)}px`;
+    this.textLimitFeedbackEl.style.top = `${topPx.toFixed(1)}px`;
+    this.textLimitFeedbackEl.classList.add("is-visible");
+    if (shouldPulseSensory) {
+      this.textLimitFeedbackEl.classList.remove("is-pulsing");
+      void this.textLimitFeedbackEl.offsetWidth;
+      this.textLimitFeedbackEl.classList.add("is-pulsing");
+    }
+
+    if (this.textLimitFeedbackTimer !== null) {
+      window.clearTimeout(this.textLimitFeedbackTimer);
+    }
+    this.textLimitFeedbackTimer = window.setTimeout(() => {
+      this.textLimitFeedbackEl.classList.remove("is-visible", "is-pulsing");
+      this.textLimitFeedbackTimer = null;
+    }, 1150);
+
+    if (this.textEditor && shouldPulseSensory) {
+      const editor = this.textEditor;
+      editor.classList.remove("is-limit-hit");
+      void editor.offsetWidth;
+      editor.classList.add("is-limit-hit");
+      if (this.textLimitNudgeTimer !== null) {
+        window.clearTimeout(this.textLimitNudgeTimer);
+      }
+      this.textLimitNudgeTimer = window.setTimeout(() => {
+        editor.classList.remove("is-limit-hit");
+        this.textLimitNudgeTimer = null;
+      }, 220);
+    }
   }
 
   /**
@@ -1206,11 +1283,14 @@ export class CircularCanvas {
     document.body.appendChild(el);
     this.textEditor = el;
     this.editingMemoId = currentEditingMemo?.id ?? null;
+    if (this.editingMemoId) {
+      const editingItem = this.markdownItems.get(this.editingMemoId);
+      if (editingItem) editingItem.el.hidden = true;
+    }
 
     // リスト記法（textList.ts）の編集結果をtextareaへ反映する。el.valueを直接
     // 書き換えるとブラウザ標準のundo（Cmd+Z）の履歴が消えるため、変わった範囲だけを
     // execCommandで挿入し、使えない環境ではvalueの書き換えにフォールバックする。
-    let applyingEdit = false;
     const readState = (): EditState => ({ value: el.value, start: el.selectionStart, end: el.selectionEnd });
     const applyEdit = (next: EditState): void => {
       const cur = readState();
@@ -1226,7 +1306,6 @@ export class CircularCanvas {
           tail++;
         }
         const replacement = next.value.slice(head, next.value.length - tail);
-        applyingEdit = true;
         el.setSelectionRange(head, cur.value.length - tail);
         const ok =
           replacement === ""
@@ -1236,7 +1315,6 @@ export class CircularCanvas {
           el.value = next.value;
           el.dispatchEvent(new Event("input"));
         }
-        applyingEdit = false;
       }
       el.setSelectionRange(next.start, next.end);
     };
@@ -1327,25 +1405,128 @@ export class CircularCanvas {
     // 幅は、確定時の折り返し幅と同じ「書き込み領域の右端まで」。高さだけ内容に
     // 応じて伸びる。ソフトキーボードで見えている範囲（visual viewport）が縮んだ
     // ときは、その中に収まるようクランプする。
+    preloadMarkdownSanitizer();
+
+    // オフスクリーン高さ計測用ノード（編集中プレーンテキストと確定後Markdownの両方を
+    // 実ブラウザのフォント・幅で正確に測り、画面（書き込み領域）下端からはみ出さないようにする）。
+    const measureTextarea = document.createElement("textarea");
+    measureTextarea.className = "text-editor-overlay text-editor-measure";
+    measureTextarea.rows = 1;
+    measureTextarea.tabIndex = -1;
+    measureTextarea.setAttribute("aria-hidden", "true");
+    measureTextarea.style.fontFamily = TEXT_FONT_FAMILY;
+    measureTextarea.style.fontSize = `${displayFontPx}px`;
+    measureTextarea.style.lineHeight = `${lineHeight}`;
+    document.body.appendChild(measureTextarea);
+
+    const measureMarkdownEl = document.createElement("div");
+    measureMarkdownEl.className = "markdown-memo-item markdown-memo-measure";
+    measureMarkdownEl.setAttribute("aria-hidden", "true");
+    measureMarkdownEl.style.fontFamily = TEXT_FONT_FAMILY;
+    document.body.appendChild(measureMarkdownEl);
+
+    const removeMeasureNodes = () => {
+      measureTextarea.remove();
+      measureMarkdownEl.remove();
+      if (this.cleanupTextMeasure === removeMeasureNodes) {
+        this.cleanupTextMeasure = null;
+      }
+    };
+    this.cleanupTextMeasure = removeMeasureNodes;
+
+    // モバイルのソフトキーボード表示中はcontainerやvisualViewportが一時的に縮むため、
+    // 幅（端末の向き・ウィンドウ横幅）が変わらない限り開始時の紙全体の下端を基準に上限を保つ。
+    let openFrameWidth = this.frame.width;
+    let fullAreaBottomAtOpen = this.lineTextArea().bottom;
+
+    const getEditorMetrics = () => {
+      const scale = this.effectiveScale();
+      const curArea = this.lineTextArea();
+      if (Math.abs(this.frame.width - openFrameWidth) > 1) {
+        openFrameWidth = this.frame.width;
+        fullAreaBottomAtOpen = curArea.bottom;
+      }
+      const effectiveAreaBottom = Math.max(curArea.bottom, fullAreaBottomAtOpen);
+      const vv = window.visualViewport;
+      const lineMargin = 8;
+      const visW = vv?.width ?? window.innerWidth;
+      const wrapScreenPx = Math.max(
+        (minLineWrapWidthPx(fontSize) / REFERENCE_RADIUS) * scale,
+        (curArea.right - lineLeft) * scale
+      );
+      const widthScreenPx = Math.min(wrapScreenPx, visW - lineMargin * 2);
+      const currentFontPx = fontPxForRender(fontSize, scale);
+
+      // 編集中のメモより下に別の色の行メモが並んでいる場合、下のメモが押し出されないようその分も差し引く。
+      let otherBelowHeightPx = 0;
+      for (const m of this.getLineMemosSorted()) {
+        if (m.id === currentEditingMemo?.id) continue;
+        const mTop = m.y + this.memoDisplayOffset(m).y - m.boxHeight / 2;
+        if (mTop > lineTop + 1e-4) {
+          otherBelowHeightPx += this.getTextMemoHeightNorm(m) * scale;
+        }
+      }
+
+      const maxPaperHeightPx = Math.max(
+        currentFontPx * lineHeight,
+        (effectiveAreaBottom - lineTop) * scale - otherBelowHeightPx
+      );
+      return {
+        scale,
+        curArea,
+        effectiveAreaBottom,
+        wrapScreenPx,
+        widthScreenPx,
+        currentFontPx,
+        maxPaperHeightPx,
+      };
+    };
+
+    const measureCandidateHeightPx = (candidate: string): number => {
+      const { wrapScreenPx, widthScreenPx, currentFontPx } = getEditorMetrics();
+      measureTextarea.style.width = `${widthScreenPx / lineScaleK}px`;
+      measureTextarea.value = candidate;
+      measureTextarea.style.height = "auto";
+      const plainH = measureTextarea.scrollHeight * lineScaleK;
+
+      let mdH = 0;
+      if (candidate.trim().length > 0) {
+        measureMarkdownEl.style.fontSize = `${currentFontPx}px`;
+        measureMarkdownEl.style.lineHeight = `${lineHeight}`;
+        measureMarkdownEl.style.maxWidth = `${wrapScreenPx}px`;
+        // 末尾改行直後の空行はMarkdownパーサが省略するため、改行直後も次行ぶんの高さを正確に測る。
+        const mdSample = candidate.endsWith("\n") ? `${candidate}\u200B` : candidate;
+        if (safeSetMarkdownHtmlSync(measureMarkdownEl, mdSample)) {
+          mdH = measureMarkdownEl.getBoundingClientRect().height;
+        }
+      }
+      return Math.max(plainH, mdH);
+    };
+
+    const getFeedbackClientY = (): number => {
+      const canvasRect = this.canvas.getBoundingClientRect();
+      const { scale, effectiveAreaBottom } = getEditorMetrics();
+      const paperBottomClientY = canvasRect.top + this.frame.centerPx.y + this.viewPan.y + effectiveAreaBottom * scale;
+      const vv = window.visualViewport;
+      const visBottomClientY = (vv?.offsetTop ?? 0) + (vv?.height ?? window.innerHeight) - (toolbarEl ? toolbarEl.offsetHeight : 0) - 10;
+      return Math.min(paperBottomClientY, visBottomClientY);
+    };
+
     const resizeToContent = () => {
       const canvasRect = this.canvas.getBoundingClientRect();
-      const scale = this.effectiveScale();
+      const { scale, widthScreenPx, maxPaperHeightPx } = getEditorMetrics();
       const vv = window.visualViewport;
       const viewportOffsetX = vv?.offsetLeft ?? 0;
       const viewportOffsetY = vv?.offsetTop ?? 0;
       const lineMargin = 8;
       const visW = vv?.width ?? window.innerWidth;
       const visH = vv?.height ?? window.innerHeight;
-      const wrapScreenPx = Math.max(
-        (minLineWrapWidthPx(fontSize) / REFERENCE_RADIUS) * scale,
-        (this.lineTextArea().right - lineLeft) * scale
-      );
-      const widthScreenPx = Math.min(wrapScreenPx, visW - lineMargin * 2);
       el.style.width = `${widthScreenPx / lineScaleK}px`;
       el.style.height = "auto";
       const contentH = el.scrollHeight;
       const toolbarH = toolbarEl ? toolbarEl.offsetHeight : 0;
-      const maxVisualH = Math.max(fontPx * lineHeight, visH - toolbarH - lineMargin * 2);
+      const maxViewportVisualH = Math.max(fontPx * lineHeight, visH - toolbarH - lineMargin * 2);
+      const maxVisualH = Math.min(maxPaperHeightPx, maxViewportVisualH);
       const clampedContentH = Math.min(contentH, maxVisualH / lineScaleK);
       el.style.height = `${clampedContentH}px`;
       el.style.overflowY = contentH > clampedContentH + 1 ? "auto" : "hidden";
@@ -1361,22 +1542,79 @@ export class CircularCanvas {
         toolbarEl.style.width = `${visW}px`;
         toolbarEl.style.top = `${viewportOffsetY + visH - toolbarH}px`;
       }
-      el.style.transformOrigin = "0 0";
-      el.style.transform = lineScaleK < 1 ? `scale(${lineScaleK})` : "";
+      el.style.setProperty("--editor-scale", String(lineScaleK));
       el.style.left = `${lMax >= lMin ? Math.min(Math.max(lineScreenX, lMin), lMax) : lMin}px`;
       el.style.top = `${tMax >= tMin ? Math.min(Math.max(lineScreenY, tMin), tMax) : tMin}px`;
     };
+
+    // 既存メモの末尾へ改行・先頭1文字を足して開いた直後に既に上限を超える場合は、
+    // はみ出さない範囲に収めて感覚フィードバックを鳴らす。
+    if (isAppendingToFlow && currentEditingMemo) {
+      const initialFit = fitTextToLimit({
+        prevValue: currentEditingMemo.text,
+        prevStart: currentEditingMemo.text.length,
+        prevEnd: currentEditingMemo.text.length,
+        nextValue: el.value,
+        nextStart: el.value.length,
+        measureHeight: measureCandidateHeightPx,
+        maxHeight: getEditorMetrics().maxPaperHeightPx,
+      });
+      if (initialFit.clamped) {
+        el.value = initialFit.value;
+        this.triggerTextLimitFeedback(getFeedbackClientY());
+      }
+    }
+
     resizeToContent();
-    el.addEventListener("input", resizeToContent);
-    // 行頭の「- 」「* 」を打った直後に「・ 」へ変換する（IME変換中の
-    // スペースはinsertCompositionTextなので対象外）。
+
+    // 日本語IME変換中は途中の未確定文字列を強制カットせず、確定時（compositionend）にまとめて判定する。
+    let composing = false;
+    let lastCompositionEndAt = 0;
+    const COMPOSITION_GRACE_MS = 50;
+    let lastAccepted: EditState = { value: el.value, start: el.value.length, end: el.value.length };
+
+    const enforceFit = () => {
+      if (composing) {
+        resizeToContent();
+        return;
+      }
+      const cur = readState();
+      const result = fitTextToLimit({
+        prevValue: lastAccepted.value,
+        prevStart: lastAccepted.start,
+        prevEnd: lastAccepted.end,
+        nextValue: cur.value,
+        nextStart: cur.start,
+        measureHeight: measureCandidateHeightPx,
+        maxHeight: getEditorMetrics().maxPaperHeightPx,
+      });
+      if (result.clamped) {
+        el.value = result.value;
+        el.setSelectionRange(result.caretStart, result.caretEnd);
+        lastAccepted = { value: result.value, start: result.caretStart, end: result.caretEnd };
+        resizeToContent();
+        this.triggerTextLimitFeedback(getFeedbackClientY());
+        return;
+      }
+      lastAccepted = cur;
+      resizeToContent();
+    };
+
+    const syncSelectionState = () => {
+      if (composing || el.value !== lastAccepted.value) return;
+      lastAccepted = { value: el.value, start: el.selectionStart, end: el.selectionEnd };
+    };
     el.addEventListener("input", (iev) => {
-      if (applyingEdit) return;
       const ie = iev as InputEvent;
-      if (ie.inputType !== "insertText" || ie.data !== " ") return;
-      const converted = autoConvertBullet(readState());
-      if (converted) applyEdit(converted);
+      if (composing || ie.isComposing) {
+        resizeToContent();
+        return;
+      }
+      enforceFit();
     });
+    el.addEventListener("keyup", syncSelectionState);
+    el.addEventListener("mouseup", syncSelectionState);
+    el.addEventListener("select", syncSelectionState);
     this.repositionTextEditor = resizeToContent;
     this.applyEditingTextColor = (nextColor: string) => {
       if (this.textEditor !== el) return;
@@ -1387,16 +1625,21 @@ export class CircularCanvas {
         el.value.startsWith(`${currentEditingMemo.text}\n`)
       ) {
         const added = el.value.slice(currentEditingMemo.text.length + 1);
-        const prevOff = this.memoDisplayOffset(currentEditingMemo);
-        const prevBottom = currentEditingMemo.y + prevOff.y + currentEditingMemo.boxHeight / 2;
-        lineTop = snapToRowTop(prevBottom + rowPitch * 0.25, rowPitch);
+        const prevBottom = this.getTextMemoBottomNorm(currentEditingMemo);
+        const nextLineTop = snapToRowTop(prevBottom + rowPitch * 0.25, rowPitch);
+        if (nextLineTop + rowPitch > getEditorMetrics().effectiveAreaBottom + 1e-6) {
+          this.triggerTextLimitFeedback(getFeedbackClientY());
+          return;
+        }
+        lineTop = nextLineTop;
         currentEditingMemo = null;
         this.editingMemoId = null;
         color = nextColor;
         el.style.color = resolveInkColor(color);
         el.value = added;
         el.setSelectionRange(el.value.length, el.value.length);
-        resizeToContent();
+        lastAccepted = { value: el.value, start: el.value.length, end: el.value.length };
+        enforceFit();
         this.render();
         return;
       }
@@ -1438,23 +1681,13 @@ export class CircularCanvas {
     });
     el.setSelectionRange(el.value.length, el.value.length); // 編集時・初期文字入り時はカーソルを末尾に
 
-    // 日本語IMEの変換候補確定は、キー入力としてはEnterだが、テキスト全体の確定
-    // ではない——kev.isComposingで判定するのが基本だが、変換確定のEnterで
-    // ブラウザによってはisComposingが既にfalseに戻っている場合がある
-    // （実機で再現確認：かな確定のEnterが「テキスト全体を確定するEnter」と
-    // 区別できず、文章の途中でボックスが閉じてしまい、続きが新しいマスに分裂して
-    // しまっていた）。compositionstart/endを自前で追跡し、「compositionendの
-    // 直後（数十ms以内）のEnter」も変換確定の一部とみなして無視することで、
-    // isComposingの値だけに頼るより確実に区別する。
-    let composing = false;
-    let lastCompositionEndAt = 0;
-    const COMPOSITION_GRACE_MS = 50;
     el.addEventListener("compositionstart", () => {
       composing = true;
     });
     el.addEventListener("compositionend", () => {
       composing = false;
       lastCompositionEndAt = performance.now();
+      enforceFit();
     });
 
     const commit = () => {
@@ -1464,6 +1697,7 @@ export class CircularCanvas {
       this.repositionTextEditor = null;
       this.applyEditingTextColor = null;
       this.restoreBodyScroll?.();
+      removeMeasureNodes();
       // 先頭行のインデント（全角スペース）を残したいので、先頭の空行と、末尾の空行・
       // 記号だけの行（書きかけの空の項目）だけを取り除く。
       const value = stripTrailingBlankLines(el.value.replace(/^(?:[ \t　]*\n)+/, "")).trimEnd();
@@ -1476,6 +1710,7 @@ export class CircularCanvas {
           this.store.deleteMemo(currentEditingMemo.id);
           this.reflowLineMemos();
         }
+        this.syncMarkdownLayer(this.store.getActive(), isDarkThemeActive());
         return;
       }
 
@@ -1493,7 +1728,10 @@ export class CircularCanvas {
       const top = lineTop;
       const position = { x: lineLeft + width / 2, y: top + height / 2 };
       // 続きを書き始めただけで何も足さず色も変えなかった場合は、何も変更しない。
-      if (currentEditingMemo && value === currentEditingMemo.text && color === currentEditingMemo.color) return;
+      if (currentEditingMemo && value === currentEditingMemo.text && color === currentEditingMemo.color) {
+        this.syncMarkdownLayer(this.store.getActive(), isDarkThemeActive());
+        return;
+      }
       this.ensureUndoSnapshot();
       if (currentEditingMemo) {
         const offset = this.memoDisplayOffset(currentEditingMemo);
@@ -1518,6 +1756,7 @@ export class CircularCanvas {
         );
       }
       this.reflowLineMemos();
+      this.syncMarkdownLayer(this.store.getActive(), isDarkThemeActive());
     };
     el.addEventListener("blur", commit);
     el.addEventListener("keydown", (kev) => {
@@ -1623,15 +1862,135 @@ export class CircularCanvas {
    *  以内に描き始めたとき「継続」のつもりで消えたactiveMemoIdへstartStrokeし
    *  失敗し、何も描かれなくなる不具合があったため、undo直後は必ず書き込み
    *  セッションを打ち切り、次のストロークを新規メモとして始めさせる。 */
-  undo(): void {
-    this.store.undo();
-    this.closeWritingSession();
+  undo(): boolean {
+    const changed = this.store.undo();
+    if (changed) {
+      this.closeWritingSession();
+      playUndoSound();
+    }
+    return changed;
   }
 
   /** 道具バーの「やり直す」ボタン用。undo()と同じ理由で書き込みセッションを打ち切る。 */
-  redo(): void {
-    this.store.redo();
-    this.closeWritingSession();
+  redo(): boolean {
+    const changed = this.store.redo();
+    if (changed) {
+      this.closeWritingSession();
+      playSwitchSound();
+    }
+    return changed;
+  }
+
+  /**
+   * 爆弾（全消去）ボタン用。編集中のテキストを確定してから全メモを消去し、
+   * 短い爆発モーション（prefers-reduced-motion時は省略）をキャンバス上に再生する。
+   * 白紙時でも演出を実行でき、メモがある場合の消去はundo履歴に積まれるため直後の「戻る」で復元できる。
+   */
+  detonateClearAll(): boolean {
+    this.finishTextEditingIfOpen();
+    const active = this.store.getActive();
+
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    if (!reducedMotion) {
+      let origin: Point = { x: 0, y: 0 };
+      if (active.length > 0) {
+        let sumX = 0;
+        let sumY = 0;
+        for (const memo of active) {
+          const off = this.memoDisplayOffset(memo);
+          sumX += memo.x + off.x;
+          sumY += memo.y + off.y;
+        }
+        origin = {
+          x: Math.max(-0.55, Math.min(0.55, sumX / active.length)),
+          y: Math.max(-0.55, Math.min(0.55, sumY / active.length)),
+        };
+      }
+      const dark = isDarkThemeActive();
+      const accent = dark ? "oklch(68% 0.11 24)" : "oklch(53% 0.125 24)";
+      const spark = dark ? "oklch(76% 0.12 64)" : "oklch(64% 0.145 58)";
+      const palette =
+        active.length > 0
+          ? [accent, accent, ...active.map((m) => resolveInkColor(m.color, dark))]
+          : [accent, accent, spark];
+      const count = 18;
+      const particles: ExplosionParticle[] = [];
+      for (let i = 0; i < count; i++) {
+        const jitter = (Math.random() - 0.5) * 0.24;
+        const angle = (i / count) * Math.PI * 2 + jitter;
+        particles.push({
+          angle,
+          startDist: 0.03 + Math.random() * 0.04,
+          endDist: 0.22 + Math.random() * 0.26,
+          size: 2.2 + Math.random() * 3.0,
+          color: palette[i % palette.length],
+          kind: i % 3 === 0 ? "spark" : "dot",
+        });
+      }
+      this.explosionAnim = {
+        origin,
+        startTime: performance.now(),
+        durationMs: 380,
+        particles,
+      };
+    } else {
+      this.explosionAnim = null;
+    }
+
+    const cleared = this.store.clearAll();
+    if (cleared) {
+      this.closeWritingSession();
+    }
+    return true;
+  }
+
+  /** OS標準の共有用に、現在の紙面（背景紙＋メモのみ。タイマーや操作カーソル・ズームは除く）をPNG画像として書き出す。 */
+  async createShareImage(): Promise<Blob> {
+    this.finishTextEditingIfOpen();
+
+    const output = document.createElement("canvas");
+    output.width = this.canvas.width;
+    output.height = this.canvas.height;
+    const ctx = output.getContext("2d");
+    if (!ctx) throw new Error("共有用画像の生成に失敗しました");
+
+    const activeMemos = this.store.getActive();
+    this.frame.syncScaleForMemos(activeMemos);
+    const r = this.frame.scale;
+
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.translate(this.frame.centerPx.x, this.frame.centerPx.y);
+    drawRuledPaper(ctx, r, this.frame.width / 2, this.frame.height / 2);
+
+    for (const memo of activeMemos) {
+      const offset = this.memoDisplayOffset(memo);
+      if (offset.x !== 0 || offset.y !== 0) {
+        ctx.save();
+        ctx.translate(offset.x * r, offset.y * r);
+        renderMemoAt(ctx, memo, r, 1);
+        ctx.restore();
+      } else {
+        renderMemoAt(ctx, memo, r, 1);
+      }
+    }
+
+    return new Promise<Blob>((resolve, reject) => {
+      output.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("共有用画像の生成に失敗しました"));
+      }, "image/png");
+    });
+  }
+
+  /** アクティブなテキストメモを時系列順に連結して返す（画像共有非対応ブラウザ向けのフォールバック用）。 */
+  getShareText(): string {
+    return this.store
+      .getActive()
+      .filter((memo) => memo.kind === "text")
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map((memo) => memo.text)
+      .filter((text) => text.trim().length > 0)
+      .join("\n\n");
   }
 
   private onPointerMove = (ev: PointerEvent): void => {
@@ -1656,28 +2015,43 @@ export class CircularCanvas {
       if (ev.pointerType === "mouse") this.render();
       return;
     }
-    const p = this.toNormalized(ev.clientX, ev.clientY);
-
-    if (this.lineDrag) {
-      this.updateLineDrag(p);
-    } else if (this.state.mode === "drawing" && this.state.activeMemoId) {
-      this.store.addPointToLastStroke(this.state.activeMemoId, p);
-    } else if (this.state.mode === "moving" && this.state.movingMemoId && this.state.lastPoint) {
-      const dx = p.x - this.state.lastPoint.x;
-      const dy = p.y - this.state.lastPoint.y;
-      if (dx !== 0 || dy !== 0) {
-        if (!this.undoSnapshotTaken) {
-          this.ensureUndoSnapshot();
-          const movingMemo = this.store.getActive().find((m) => m.id === this.state.movingMemoId);
-          if (movingMemo) {
-            const offset = this.memoDisplayOffset(movingMemo);
-            this.store.materializeDisplayOffset(movingMemo.id, offset.x, offset.y, this.frame.usableHalfExtents());
-          }
+    if (this.state.mode === "drawing" && this.state.activeMemoId) {
+      const currScreen = { x: ev.clientX, y: ev.clientY };
+      const prevScreen = this.lastDrawScreenPoint;
+      if (!prevScreen) {
+        this.lastDrawScreenPoint = currScreen;
+        const uiRects = this.getUiExclusionRects?.() ?? [];
+        if (!pointInAnyRect(currScreen, uiRects)) {
+          this.store.addPointToLastStroke(this.state.activeMemoId, this.toNormalized(currScreen.x, currScreen.y));
+        } else {
+          this.strokeBrokenByUi = true;
         }
-        this.store.translateMemo(this.state.movingMemoId, dx, dy, this.inputClamp());
-        this.state.lastPoint = p;
+        return;
+      }
+      if (currScreen.x === prevScreen.x && currScreen.y === prevScreen.y) return;
+
+      const uiRects = this.getUiExclusionRects?.() ?? [];
+      const segments = subtractRectsFromSegment(prevScreen, currScreen, uiRects);
+      this.lastDrawScreenPoint = currScreen;
+
+      if (segments.length === 0) {
+        this.strokeBrokenByUi = true;
+        return;
+      }
+
+      for (const seg of segments) {
+        const endNorm = this.toNormalized(seg.end.x, seg.end.y);
+        if (this.strokeBrokenByUi || seg.tStart > 1e-9) {
+          const startNorm = this.toNormalized(seg.start.x, seg.start.y);
+          this.store.startStroke(this.state.activeMemoId, startNorm);
+          this.store.addPointToLastStroke(this.state.activeMemoId, endNorm);
+        } else {
+          this.store.addPointToLastStroke(this.state.activeMemoId, endNorm);
+        }
+        this.strokeBrokenByUi = seg.tEnd < 1 - 1e-9;
       }
     } else if (this.state.mode === "erasing") {
+      const p = this.toNormalized(ev.clientX, ev.clientY);
       this.eraseAtPoint(p);
     }
   };
@@ -1734,10 +2108,8 @@ export class CircularCanvas {
 
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === "z" && !isEditableFocus) {
       ev.preventDefault();
-      if (ev.shiftKey) this.store.redo();
-      else this.store.undo();
-      // undo()と同じ理由（そちらのコメント参照）で、書き込みセッションを打ち切る。
-      this.closeWritingSession();
+      if (ev.shiftKey) this.redo();
+      else this.undo();
       return;
     }
 
@@ -1846,6 +2218,121 @@ export class CircularCanvas {
     ctx.restore();
   }
 
+  /**
+   * 確定済みのテキストメモ群を DOM オーバーレイ層（.markdown-memo-layer）に同期する。
+   * テキスト内容が変わった時だけ Markdown 変換＋サニタイズを実行し、毎フレームの位置・
+   * ズーム・テーマ追従はスタイル差分の反映のみに留める。編集中のメモは非表示にする。
+   */
+  private syncMarkdownLayer(activeMemos: readonly Memo[], dark: boolean): void {
+    const activeTextIds = new Set<string>();
+    const scale = this.effectiveScale();
+    const baseX = this.canvas.offsetLeft + this.frame.centerPx.x + this.viewPan.x;
+    const baseY = this.canvas.offsetTop + this.frame.centerPx.y + this.viewPan.y;
+    const areaRight = this.lineTextArea().right;
+
+    for (const memo of activeMemos) {
+      if (memo.kind !== "text") continue;
+      activeTextIds.add(memo.id);
+
+      let entry = this.markdownItems.get(memo.id);
+      if (!entry) {
+        const el = document.createElement("div");
+        el.className = "markdown-memo-item";
+        el.dataset.memoId = memo.id;
+        el.style.fontFamily = TEXT_FONT_FAMILY;
+        this.markdownLayer.appendChild(el);
+        entry = {
+          el,
+          renderedText: "",
+          lastTransform: "",
+          lastFontSize: "",
+          lastLineHeight: "",
+          lastMaxWidth: "",
+          lastColor: "",
+          lastTextAlign: "",
+        };
+        this.markdownItems.set(memo.id, entry);
+      }
+
+      const isEditing = memo.id === this.editingMemoId;
+      if (entry.el.hidden !== isEditing) {
+        entry.el.hidden = isEditing;
+      }
+
+      if (entry.renderedText !== memo.text) {
+        entry.renderedText = memo.text;
+        void safeSetMarkdownHtml(entry.el, memo.text);
+      }
+
+      if (isEditing) continue;
+
+      const offset = this.memoDisplayOffset(memo);
+      const fontPx = fontPxForRender(memo.fontSize, scale);
+      const lineHeight = memo.lineHeight ?? LINE_HEIGHT_MULTIPLIER;
+      const isLeft = memo.layout === "line" || memo.align === "left";
+      let transform: string;
+      let maxWidth: string;
+      let textAlign: string;
+
+      if (isLeft) {
+        const normLeft = memo.x + offset.x - memo.boxWidth / 2;
+        const normTop = memo.y + offset.y - memo.boxHeight / 2;
+        const screenX = baseX + normLeft * scale;
+        const screenY = baseY + normTop * scale;
+        const wrapScreenPx = Math.max(
+          (minLineWrapWidthPx(memo.fontSize) / REFERENCE_RADIUS) * scale,
+          (areaRight - normLeft) * scale
+        );
+        transform = `translate(${screenX.toFixed(2)}px, ${screenY.toFixed(2)}px)`;
+        maxWidth = `${wrapScreenPx.toFixed(2)}px`;
+        textAlign = "left";
+      } else {
+        const screenX = baseX + (memo.x + offset.x) * scale;
+        const screenY = baseY + (memo.y + offset.y) * scale;
+        const wrapScreenPx = Math.max(fontPx * 4, memo.boxWidth * scale);
+        transform = `translate(${screenX.toFixed(2)}px, ${screenY.toFixed(2)}px) translate(-50%, -50%)`;
+        maxWidth = `${wrapScreenPx.toFixed(2)}px`;
+        textAlign = "center";
+      }
+
+      const fontSizeStr = `${fontPx.toFixed(2)}px`;
+      const lineHeightStr = `${lineHeight}`;
+      const colorStr = resolveInkColor(memo.color, dark);
+
+      if (entry.lastTransform !== transform) {
+        entry.el.style.transform = transform;
+        entry.lastTransform = transform;
+      }
+      if (entry.lastFontSize !== fontSizeStr) {
+        entry.el.style.fontSize = fontSizeStr;
+        entry.lastFontSize = fontSizeStr;
+      }
+      if (entry.lastLineHeight !== lineHeightStr) {
+        entry.el.style.lineHeight = lineHeightStr;
+        entry.lastLineHeight = lineHeightStr;
+      }
+      if (entry.lastMaxWidth !== maxWidth) {
+        entry.el.style.maxWidth = maxWidth;
+        entry.lastMaxWidth = maxWidth;
+      }
+      if (entry.lastColor !== colorStr) {
+        entry.el.style.color = colorStr;
+        entry.lastColor = colorStr;
+      }
+      if (entry.lastTextAlign !== textAlign) {
+        entry.el.style.textAlign = textAlign;
+        entry.lastTextAlign = textAlign;
+      }
+    }
+
+    for (const [id, entry] of this.markdownItems) {
+      if (!activeTextIds.has(id)) {
+        entry.el.remove();
+        this.markdownItems.delete(id);
+      }
+    }
+  }
+
   render(): void {
     const { ctx } = this;
     const w = this.canvas.width;
@@ -1865,15 +2352,7 @@ export class CircularCanvas {
       // 分かるようにする（ユーザー指示）。
       const tool = this.getToolState().tool;
       this.canvas.style.cursor =
-        tool === "move"
-          ? this.state.mode === "moving"
-            ? "grabbing"
-            : "grab"
-          : tool === "eraser"
-            ? "none"
-            : tool === "none"
-              ? "default"
-              : "crosshair";
+        tool === "eraser" ? "none" : tool === "none" ? "default" : "crosshair";
     }
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -1900,7 +2379,7 @@ export class CircularCanvas {
     }
 
     for (const memo of activeMemos) {
-      if (memo.id === this.editingMemoId) continue; // 編集中はtextareaが代わりに表示する
+      if (memo.kind === "text") continue; // テキストメモはMarkdownオーバーレイ層（syncMarkdownLayer）で描画する
       const offset = this.memoDisplayOffset(memo);
       if (offset.x !== 0 || offset.y !== 0) {
         ctx.save();
@@ -1911,22 +2390,13 @@ export class CircularCanvas {
         renderMemoAt(ctx, memo, r, 1);
       }
     }
+    this.syncMarkdownLayer(activeMemos, dark);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
     ctx.textAlign = "start";
     ctx.textBaseline = "alphabetic";
 
-    this.renderLineDrag(ctx, r, dark);
-
-    if (this.state.mode === "moving" && this.state.lastPoint) {
-      drawRadialGlow(
-        ctx,
-        this.state.lastPoint.x * r,
-        this.state.lastPoint.y * r,
-        22,
-        dark ? TRACE_GLOW_DARK : TRACE_GLOW
-      );
-    }
+    this.renderExplosion(ctx, r, dark);
 
     // 消しゴムの当たり範囲を示すカーソル。実際に消している最中はstate.lastPoint、
     // それ以外（マウスでホバーしているだけ）はeraserHoverPointを使う——クリックして
@@ -1964,7 +2434,19 @@ export class CircularCanvas {
     window.visualViewport?.removeEventListener("scroll", this.onVisualViewportChange);
     this.textEditor?.remove();
     this.textEditorToolbar?.remove();
+    this.cleanupTextMeasure?.();
+    if (this.textLimitFeedbackTimer !== null) {
+      window.clearTimeout(this.textLimitFeedbackTimer);
+      this.textLimitFeedbackTimer = null;
+    }
+    if (this.textLimitNudgeTimer !== null) {
+      window.clearTimeout(this.textLimitNudgeTimer);
+      this.textLimitNudgeTimer = null;
+    }
     this.restoreBodyScroll?.();
+    this.markdownItems.clear();
+    this.markdownLayer.remove();
+    this.textLimitFeedbackEl.remove();
     this.canvas.remove();
   }
 }

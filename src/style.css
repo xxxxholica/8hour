@@ -20,6 +20,10 @@
 
   --paper-canvas: #f2ede6;
   --paper-1: oklch(98% 0.005 75);
+  /* 全削除（爆弾）アイコン用の、目に刺激の少ない落ち着いた赤と火花の琥珀色 */
+  --bomb-ink: oklch(53% 0.125 24);
+  --bomb-spark: oklch(64% 0.145 58);
+  --bomb-hold-fill: oklch(53% 0.125 24 / 0.16);
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -39,34 +43,37 @@
   --shadow-card: 0 1px 2px var(--ink-08), 0 4px 14px var(--ink-06);
 }
 
-/* --- ダークテーマ（theme.ts / toolbar.ts のテーマ切り替え）。
+/* --- ダークテーマ（OSの prefers-color-scheme に準拠）。
    ライトテーマの「暖色系グレースケール（インク）＋紙の明度違い」を踏襲し、
    明度だけ反転させている——インクは暗い色から明るい色へ、紙は明るい色から
-   暗い色へ。3状態（自動/ライト/ダーク）の切り替えは html 要素の data-theme 属性で
-   行う（data-theme 無しは OS 設定に従い、"light"/"dark" は明示的に固定）。 --- */
+   暗い色へ。 --- */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
+  :root {
     --ink-lch: 92% 0.006 75;
     --paper-canvas: oklch(26% 0.006 75);
     --paper-1: oklch(28% 0.005 75);
+    --bomb-ink: oklch(68% 0.11 24);
+    --bomb-spark: oklch(76% 0.12 64);
+    --bomb-hold-fill: oklch(68% 0.11 24 / 0.22);
   }
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --ink-lch: 92% 0.006 75;
-  --paper-canvas: oklch(26% 0.006 75);
-  --paper-1: oklch(28% 0.005 75);
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
 }
 
 /* hidden属性は、同じ詳細度のクラスのdisplay指定より必ず優先させる */
 [hidden] {
   display: none !important;
+}
+
+/* スクリーンリーダー向け通知（role="status" 等）の視覚的非表示ユーティリティ */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
 }
 
 /* アプリ全体（タイトル・ボタン・道具バー等）で、長押し・ドラッグ操作中に
@@ -167,8 +174,10 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  padding-top: calc(12px + env(safe-area-inset-top, 0px));
+  padding: calc(12px + env(safe-area-inset-top, 0px))
+    max(var(--space-4), env(safe-area-inset-right, 0px))
+    var(--space-3)
+    max(var(--space-4), env(safe-area-inset-left, 0px));
   pointer-events: none;
   transition: opacity 180ms ease;
 }
@@ -209,12 +218,198 @@ body {
 }
 
 #canvas-wrap {
+  position: relative;
+  overflow: hidden;
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* --- 確定済みテキストメモのMarkdown表示層。canvasの上に透明に重ね、
+   ポインタは透過させることでペン描画・消しゴム・再編集・ピンチ操作を妨げない。 --- */
+.markdown-memo-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.markdown-memo-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: fit-content;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  transform-origin: 0 0;
+}
+
+.markdown-memo-item > :first-child {
+  margin-top: 0;
+}
+
+.markdown-memo-item > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-memo-item p {
+  margin: 0 0 0.45em;
+}
+
+.markdown-memo-item h1,
+.markdown-memo-item h2,
+.markdown-memo-item h3,
+.markdown-memo-item h4,
+.markdown-memo-item h5,
+.markdown-memo-item h6 {
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 0.55em 0 0.3em;
+}
+
+.markdown-memo-item h1 {
+  font-size: 1.55em;
+  border-bottom: 1px solid var(--ink-12);
+  padding-bottom: 0.14em;
+}
+
+.markdown-memo-item h2 {
+  font-size: 1.32em;
+}
+
+.markdown-memo-item h3 {
+  font-size: 1.15em;
+}
+
+.markdown-memo-item h4,
+.markdown-memo-item h5,
+.markdown-memo-item h6 {
+  font-size: 1.02em;
+}
+
+.markdown-memo-item ul,
+.markdown-memo-item ol {
+  margin: 0.2em 0 0.45em;
+  padding-left: 1.35em;
+}
+
+.markdown-memo-item li {
+  margin: 0.1em 0;
+}
+
+.markdown-memo-item li > p {
+  margin: 0;
+}
+
+.markdown-memo-item li > ul,
+.markdown-memo-item li > ol {
+  margin: 0.1em 0;
+}
+
+.markdown-memo-item li.md-task-item {
+  list-style: none;
+  margin-left: -1.1em;
+}
+
+.markdown-memo-item .md-checkbox {
+  display: inline-block;
+  margin-right: 0.3em;
+  font-style: normal;
+}
+
+.markdown-memo-item strong {
+  font-weight: 700;
+}
+
+.markdown-memo-item em {
+  font-style: italic;
+}
+
+.markdown-memo-item del {
+  text-decoration: line-through;
+  opacity: 0.72;
+}
+
+.markdown-memo-item code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 0.08em 0.32em;
+  border-radius: 4px;
+  background: var(--ink-08);
+}
+
+.markdown-memo-item pre {
+  margin: 0.35em 0 0.45em;
+  padding: 0.55em 0.75em;
+  border-radius: 8px;
+  background: var(--ink-06);
+  border: 1px solid var(--ink-12);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.markdown-memo-item pre code {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 0.86em;
+  line-height: 1.45;
+}
+
+.markdown-memo-item blockquote {
+  margin: 0.3em 0 0.45em;
+  padding: 0.05em 0 0.05em 0.75em;
+  border-left: 3px solid var(--ink-20);
+  opacity: 0.85;
+}
+
+.markdown-memo-item hr {
+  border: none;
+  border-top: 1px solid var(--ink-20);
+  margin: 0.55em 0;
+  min-width: min(12em, 100%);
+}
+
+.markdown-memo-item a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-35);
+  text-underline-offset: 0.18em;
+}
+
+.markdown-memo-item table {
+  border-collapse: collapse;
+  margin: 0.35em 0 0.45em;
+  font-size: 0.92em;
+  max-width: 100%;
+}
+
+.markdown-memo-item th,
+.markdown-memo-item td {
+  border: 1px solid var(--ink-20);
+  padding: 0.25em 0.55em;
+  text-align: left;
+}
+
+.markdown-memo-item th {
+  font-weight: 600;
+  background: var(--ink-06);
+}
+
+.markdown-memo-item .md-align-center {
+  text-align: center;
+}
+
+.markdown-memo-item .md-align-right {
+  text-align: right;
 }
 
 /* --- 操作パネルの中で道具バーを収める器。display: contentsにして、この
@@ -274,6 +469,82 @@ body {
   word-break: break-all;
   line-break: anywhere;
   overflow-wrap: anywhere;
+  transform-origin: 0 0;
+  transform: scale(var(--editor-scale, 1));
+}
+
+.text-editor-measure,
+.markdown-memo-measure {
+  position: fixed !important;
+  top: -99999px !important;
+  left: -99999px !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transform: none !important;
+  z-index: -1 !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .text-editor-overlay.is-limit-hit {
+    animation: editor-limit-nudge 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes editor-limit-nudge {
+  0%,
+  100% {
+    transform: translateX(0) scale(var(--editor-scale, 1));
+  }
+  28% {
+    transform: translateX(-2.5px) scale(var(--editor-scale, 1));
+  }
+  66% {
+    transform: translateX(2px) scale(var(--editor-scale, 1));
+  }
+}
+
+/* テキストが紙の書き込み領域の下端に達したときの控えめな視覚フィードバック。 */
+.text-limit-feedback {
+  position: absolute;
+  z-index: 15;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.text-limit-feedback.is-visible {
+  opacity: 1;
+}
+
+.text-limit-feedback-label {
+  padding: 0.2rem 0.7rem;
+  border-radius: var(--radius-full);
+  background: var(--paper-1);
+  box-shadow: var(--shadow-card);
+  color: var(--ink-70);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .text-limit-feedback.is-pulsing .text-limit-feedback-label {
+    animation: limit-label-pulse 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes limit-label-pulse {
+  0% {
+    transform: scale(0.96);
+  }
+  45% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 /* モバイルの行モード編集中にキーボード直上へ出すアイコンツールバー
@@ -355,7 +626,10 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: 8px 16px calc(2rem + env(safe-area-inset-bottom, 0px));
+  padding: 8px
+    max(16px, env(safe-area-inset-right, 0px))
+    calc(2rem + env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
   pointer-events: none;
   /* .app-footer自体は背景を持たない——中身の2枚のカード（.panel-swatches／
      .control-panel）がそれぞれ不透明な背景（var(--paper-1)）を持っている
@@ -500,10 +774,21 @@ body {
   transform: translateX(-50%) translateY(0);
 }
 
+/* 右端のボタンのツールチップは右揃えにして、画面右端からはみ出さないようにする。 */
+.top-right-card .toolbar-btn:last-child .tool-tooltip {
+  left: auto;
+  right: 0;
+  transform: translateY(-6px);
+}
+
+.top-right-card .toolbar-btn:last-child .tool-tooltip.is-visible {
+  transform: translateY(0);
+}
+
 .record-grid-trigger-row {
   display: flex;
   align-items: center;
-  gap: 0.125rem;
+  gap: 0.25rem;
 }
 
 /* --- 道具バー：道具アイコンを1列（.toolbar-pill）に、すべて同じ大きさ
@@ -591,13 +876,126 @@ body {
   color: var(--ink-solid);
   cursor: pointer;
   transition: background-color 0.15s ease, opacity 0.15s ease;
-  opacity: 0.4;
+  opacity: 0.68;
   /* ホバー案内(.tool-tooltip)をこのボタン基準で重ねて表示するため（ユーザー指示）。 */
   position: relative;
 }
 
-.toolbar-btn:hover {
-  opacity: 0.75;
+@media (hover: hover) {
+  .toolbar-btn:hover:not([aria-disabled="true"]) {
+    opacity: 0.94;
+  }
+}
+
+.toolbar-btn[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.22;
+}
+
+/* 右上の共有ボタンは紙面の邪魔にならないよう控えめに薄くする。 */
+.top-right-card .toolbar-btn {
+  opacity: 0.28;
+}
+
+@media (hover: hover) {
+  .top-right-card .toolbar-btn:hover:not([aria-disabled="true"]) {
+    opacity: 0.65;
+  }
+}
+
+.toolbar-btn--bomb {
+  color: var(--bomb-ink);
+  opacity: 0.82;
+  touch-action: manipulation;
+}
+
+.toolbar-btn--bomb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--bomb-ink);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .toolbar-btn--bomb:hover:not([aria-disabled="true"]) {
+    opacity: 1;
+  }
+}
+
+.toolbar-btn--bomb[aria-disabled="true"] {
+  opacity: 0.24;
+}
+
+/* 1.5秒長押し中：時計回りの淡い進捗塗りと等幅カウントダウン表示 */
+.toolbar-btn--bomb.is-holding {
+  opacity: 1;
+  background: conic-gradient(var(--bomb-hold-fill) calc(var(--hold-progress, 0) * 1turn), transparent 0);
+}
+
+.toolbar-btn--bomb.is-holding .tool-tooltip {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--bomb-ink);
+}
+
+@media (pointer: coarse) {
+  .toolbar-btn--bomb.is-holding .tool-tooltip {
+    margin-bottom: 1rem;
+  }
+}
+
+/* 爆発モーション再生中は直後の aria-disabled 適用で即座に薄くならないよう保つ */
+.toolbar-btn--bomb.is-exploding {
+  opacity: 0.92;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toolbar-btn--bomb.is-holding svg {
+    transform: scale(0.94);
+    transition: transform 120ms ease;
+  }
+
+  .toolbar-btn--bomb.is-exploding svg {
+    animation: bomb-recoil 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .toolbar-btn--bomb.is-exploding::after {
+    animation: bomb-ring 360ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+@keyframes bomb-recoil {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  22% {
+    transform: scale(0.84) rotate(-6deg);
+  }
+  55% {
+    transform: scale(1.22) rotate(5deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes bomb-ring {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.65);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+:where(.toolbar-btn, .toolbar-swatch, .new-sheet-btn):focus-visible {
+  outline: 2px solid var(--ink-85);
+  outline-offset: 2px;
 }
 
 .toolbar-btn svg {
@@ -605,12 +1003,8 @@ body {
   height: 1.625rem;
 }
 
-.toolbar-btn-icon-slot {
-  display: contents;
-}
-
 .toolbar-btn[data-active="true"] {
-  background: var(--ink-08);
+  background: var(--ink-12);
   opacity: 1;
 }
 
@@ -684,7 +1078,7 @@ body {
   cursor: default;
 }
 
-/* --- 小さい画面（スマホ等）：下部中央にツールバー、左上にカラーバーを配置 --- */
+/* --- 小さい画面（スマホ等）：下部中央にツールバー、左上にカラーバー、右上に共有ボタンを配置 --- */
 @media (max-width: 600px) {
   .control-panel {
     width: fit-content;
@@ -713,7 +1107,7 @@ body {
   .panel-swatches {
     position: fixed;
     top: calc(clamp(8px, 2.5vw, 10px) + env(safe-area-inset-top, 0px));
-    left: clamp(8px, 2.5vw, 10px);
+    left: max(clamp(8px, 2.5vw, 10px), env(safe-area-inset-left, 0px));
     z-index: 12;
     margin-left: 0;
     min-height: 3.125rem;
@@ -726,22 +1120,28 @@ body {
   }
 
   .app-header {
-    padding: clamp(8px, 2.5vw, 10px);
-    padding-top: calc(clamp(8px, 2.5vw, 10px) + env(safe-area-inset-top, 0px));
+    padding: calc(clamp(8px, 2.5vw, 10px) + env(safe-area-inset-top, 0px))
+      max(clamp(8px, 2.5vw, 10px), env(safe-area-inset-right, 0px))
+      clamp(8px, 2.5vw, 10px)
+      max(clamp(8px, 2.5vw, 10px), env(safe-area-inset-left, 0px));
   }
 
   .app-footer {
     justify-content: center;
     flex-wrap: nowrap;
-    padding: clamp(4px, 1.5vw, 6px) clamp(8px, 2.5vw, 10px)
-      calc(clamp(16px, 4.5vw, 26px) + env(safe-area-inset-bottom, 0px));
+    padding: clamp(4px, 1.5vw, 6px)
+      max(clamp(8px, 2.5vw, 10px), env(safe-area-inset-right, 0px))
+      calc(clamp(16px, 4.5vw, 26px) + env(safe-area-inset-bottom, 0px))
+      max(clamp(8px, 2.5vw, 10px), env(safe-area-inset-left, 0px));
   }
 }
 
 @media (orientation: landscape) and (max-height: 500px) {
   .app-header {
-    padding: var(--space-1) var(--space-3);
-    padding-top: calc(4px + env(safe-area-inset-top, 0px));
+    padding: calc(4px + env(safe-area-inset-top, 0px))
+      max(var(--space-3), env(safe-area-inset-right, 0px))
+      var(--space-1)
+      max(var(--space-3), env(safe-area-inset-left, 0px));
   }
 
   .toolbar,
@@ -761,8 +1161,10 @@ body {
   }
 
   .app-footer {
-    padding: 0.25rem var(--space-3)
-      calc(0.25rem + env(safe-area-inset-bottom, 0px));
+    padding: 0.25rem
+      max(var(--space-3), env(safe-area-inset-right, 0px))
+      calc(0.25rem + env(safe-area-inset-bottom, 0px))
+      max(var(--space-3), env(safe-area-inset-left, 0px));
   }
 }
 

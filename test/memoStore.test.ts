@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { clampToRect, isInsideClamp } from "../src/geometry";
 import { MemoStore } from "../src/memoStore";
 import type { MemoStyle } from "../src/types";
-
-const canvasClamp = (p: { x: number; y: number }) => clampToRect(p, 1, 1);
 
 // jsdom を使わず、localStorage 相当の最小モックだけ用意する
 class MemoryStorage implements Storage {
@@ -32,7 +29,7 @@ beforeEach(() => {
   (globalThis as unknown as { localStorage: Storage }).localStorage = new MemoryStorage();
 });
 
-const STANDARD: MemoStyle = { tool: "pen", color: "#2f2a26" };
+const STANDARD: MemoStyle = { tool: "pen", color: "#2f2a26", lineWidth: 4 };
 
 describe("MemoStore", () => {
   it("作成したメモはlocalStorageから復元できる（リロード耐性）", () => {
@@ -43,19 +40,6 @@ describe("MemoStore", () => {
     expect(reloaded.getAll()).toHaveLength(1);
     expect(reloaded.getAll()[0].tool).toBe("pen");
     expect(reloaded.getAll()[0].color).toBe("#2f2a26");
-  });
-
-  it("resetAllで全メモが消え、以後の読み込みにも影響しない", () => {
-    const store = new MemoStore();
-    store.createMemo({ x: 0, y: 0 }, STANDARD, 0);
-    store.createMemo({ x: 1, y: 1 }, STANDARD, 0);
-    expect(store.getAll()).toHaveLength(2);
-
-    store.resetAll();
-    expect(store.getAll()).toHaveLength(0);
-
-    const reloaded = new MemoStore();
-    expect(reloaded.getAll()).toHaveLength(0);
   });
 
   describe("createTextMemo（テキストメモ）", () => {
@@ -164,83 +148,6 @@ describe("MemoStore", () => {
     });
   });
 
-  describe("translateMemo（移動道具でのドラッグ移動）", () => {
-    it("手描きメモの全ストロークの点が同じだけ平行移動し、代表座標(x/y)も追従する", () => {
-      const store = new MemoStore();
-      const memo = store.createMemo({ x: 0, y: 0 }, STANDARD, 0);
-      store.addPointToLastStroke(memo.id, { x: 0.2, y: 0 });
-
-      store.translateMemo(memo.id, 0.1, 0.1);
-
-      const updated = store.getActive()[0];
-      expect(updated.kind).toBe("stroke");
-      if (updated.kind === "stroke") {
-        expect(updated.strokes[0][0].x).toBeCloseTo(0.1);
-        expect(updated.strokes[0][0].y).toBeCloseTo(0.1);
-        expect(updated.strokes[0][1].x).toBeCloseTo(0.3);
-        expect(updated.strokes[0][1].y).toBeCloseTo(0.1);
-      }
-      expect(updated.x).toBeCloseTo(0.1);
-      expect(updated.y).toBeCloseTo(0.1);
-    });
-
-    it("テキストメモは代表座標(x/y)がそのまま平行移動する", () => {
-      const store = new MemoStore();
-      const memo = store.createTextMemo({ x: 0.1, y: 0.1 }, "note", ["note"], 24, 0.4, 0.1, { color: "#000" }, 0);
-
-      store.translateMemo(memo.id, 0.05, -0.02);
-
-      const updated = store.getActive()[0];
-      expect(updated.x).toBeCloseTo(0.15);
-      expect(updated.y).toBeCloseTo(0.08);
-    });
-
-    it("枠の外に出そうな移動はキャンバスの枠にクランプされ、はみ出さない", () => {
-      const store = new MemoStore();
-      const memo = store.createTextMemo({ x: 0.9, y: 0 }, "note", ["note"], 24, 0.4, 0.1, { color: "#000" }, 0);
-
-      store.translateMemo(memo.id, 0.5, 0, canvasClamp); // (0.9,0) -> (1.4,0) のはずだがクランプされる
-
-      const updated = store.getActive()[0];
-      expect(isInsideClamp(updated, canvasClamp)).toBe(true);
-      expect(updated.x).toBeCloseTo(1);
-      expect(updated.y).toBeCloseTo(0);
-    });
-
-    it("テキストボックスの端が枠をはみ出さない範囲までしか移動しない（箱が枠内に収まる場合）", () => {
-      const store = new MemoStore();
-      const memo = store.createTextMemo(
-        { x: 0.4, y: 0.1 },
-        "note",
-        ["note"],
-        24,
-        0.4, // boxWidth -> halfW=0.2
-        0.1, // boxHeight -> halfH=0.05
-        { color: "#000" },
-        0
-      );
-
-      store.translateMemo(memo.id, 0.5, 0, canvasClamp); // 中心だけなら(0.9,0)まで動けるが、箱の右端が枠をはみ出す
-
-      const updated = store.getActive()[0];
-      if (updated.kind !== "text") throw new Error("expected text memo");
-      const halfW = updated.boxWidth / 2;
-      const halfH = updated.boxHeight / 2;
-      const corners = [
-        { x: updated.x - halfW, y: updated.y - halfH },
-        { x: updated.x + halfW, y: updated.y - halfH },
-        { x: updated.x - halfW, y: updated.y + halfH },
-        { x: updated.x + halfW, y: updated.y + halfH },
-      ];
-      for (const c of corners) {
-        expect(isInsideClamp(c, canvasClamp)).toBe(true);
-      }
-      // 中心点だけをクランプする従来の実装なら中心はx=1まで動けてしまうため、
-      // 箱の端を考慮した実装ではそれより手前で止まることを確認する。
-      expect(updated.x).toBeLessThan(0.9);
-    });
-  });
-
   describe("eraseAt（消しゴム: 本当の手動削除）", () => {
     it("消しゴムが触れた部分だけを取り除き、線を分断する", () => {
       const store = new MemoStore();
@@ -283,6 +190,8 @@ describe("MemoStore", () => {
   describe("undo/redo（issue #89: PC版のCtrl+Z/Ctrl+Shift+Z）", () => {
     it("履歴が無ければundo/redoは何もせずfalseを返す", () => {
       const store = new MemoStore();
+      expect(store.canUndo()).toBe(false);
+      expect(store.canRedo()).toBe(false);
       expect(store.undo()).toBe(false);
       expect(store.redo()).toBe(false);
     });
@@ -295,10 +204,14 @@ describe("MemoStore", () => {
       store.snapshotForUndo();
       store.createMemo({ x: 1, y: 1 }, STANDARD, 0);
       expect(store.getAll()).toHaveLength(2);
+      expect(store.canUndo()).toBe(true);
+      expect(store.canRedo()).toBe(false);
 
       expect(store.undo()).toBe(true);
       expect(store.getAll()).toHaveLength(1);
       expect(store.getAll()[0].x).toBe(0);
+      expect(store.canUndo()).toBe(false);
+      expect(store.canRedo()).toBe(true);
     });
 
     it("undoで戻した内容はredoでやり直せる", () => {
@@ -366,14 +279,26 @@ describe("MemoStore", () => {
       expect(reloaded.getAll()).toHaveLength(2);
     });
 
-    it("resetAll・replaceAllはメモリ上および保存済みの履歴も破棄する", () => {
-      const a = new MemoStore();
-      a.snapshotForUndo();
-      a.createMemo({ x: 0, y: 0 }, STANDARD, 0);
-      a.resetAll();
-      expect(a.undo()).toBe(false);
-      expect(new MemoStore().undo()).toBe(false);
+    it("clearAllは全メモを消去しつつundo履歴に積み、undo/redoで復元・再消去できる", () => {
+      const store = new MemoStore();
+      expect(store.clearAll()).toBe(false);
 
+      store.createMemo({ x: 0, y: 0 }, STANDARD, 0);
+      store.createTextMemo({ x: 0.2, y: 0.2 }, "memo", ["memo"], 24, 0.4, 0.1, { color: "#000" }, 0);
+      expect(store.getAll()).toHaveLength(2);
+
+      expect(store.clearAll()).toBe(true);
+      expect(store.getAll()).toHaveLength(0);
+      expect(store.clearAll()).toBe(false);
+
+      expect(store.undo()).toBe(true);
+      expect(store.getAll()).toHaveLength(2);
+
+      expect(store.redo()).toBe(true);
+      expect(store.getAll()).toHaveLength(0);
+    });
+
+    it("replaceAllはメモリ上および保存済みの履歴も破棄する", () => {
       const b = new MemoStore();
       b.snapshotForUndo();
       b.createMemo({ x: 0, y: 0 }, STANDARD, 0);
@@ -393,16 +318,10 @@ describe("MemoStore", () => {
       expect(localStorage.getItem("memoHistory")).not.toBeNull(); // 上のpersistentが保存したぶんだけ
     });
 
-    it("消しゴム・移動など他の操作もundoで元に戻せる", () => {
+    it("消しゴム操作もundoで元に戻せる", () => {
       const store = new MemoStore();
       const memo = store.createMemo({ x: 0, y: 0 }, STANDARD, 0);
       store.addPointToLastStroke(memo.id, { x: 0.1, y: 0 });
-
-      store.snapshotForUndo();
-      store.translateMemo(memo.id, 0.2, 0.2);
-      expect(store.getActive()[0].x).toBeCloseTo(0.2);
-      store.undo();
-      expect(store.getActive()[0].x).toBeCloseTo(0);
 
       store.snapshotForUndo();
       store.eraseAt({ x: 0, y: 0 }, 100);

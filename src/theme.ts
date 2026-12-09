@@ -1,31 +1,8 @@
-import type { ThemePreference } from "./storage";
-
 export const DEFAULT_LIGHT_INK = "oklch(22% 0.012 55)";
 export const DEFAULT_DARK_INK = "oklch(92% 0.006 75)";
 
-/**
- * 外観の指定をhtml要素のdata-theme属性に反映する。light/darkの色トークンは
- * style.cssの:root[data-theme="dark"]・@media(prefers-color-scheme: dark)側で
- * 定義されており、このモジュールは属性の切り替えとダークモード判定を担う。
- * "system"はdata-theme属性を外し、OSのprefers-color-schemeに従わせる。
- */
-export function applyTheme(pref: ThemePreference): void {
-  if (typeof document === "undefined") return;
-  const root = document.documentElement;
-  if (pref === "system") {
-    delete root.dataset.theme;
-  } else {
-    root.dataset.theme = pref;
-  }
-}
-
-/** 現在ダークモードで表示されているか。data-theme="dark"を明示的に選んでいる
- *  場合はもちろん、"system"（属性なし）でOS側がダーク設定の場合も含める。 */
+/** 現在ダークモードで表示されているか。OSの prefers-color-scheme に準拠する。 */
 export function isDarkThemeActive(): boolean {
-  if (typeof document === "undefined") return false;
-  const explicit = document.documentElement.dataset.theme;
-  if (explicit === "dark") return true;
-  if (explicit === "light") return false;
   return typeof window !== "undefined" && (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
 }
 

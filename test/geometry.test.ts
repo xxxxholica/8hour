@@ -5,9 +5,13 @@ import {
   computeMemoDisplayOffset,
   computeResponsiveScale,
   eraseFromStroke,
+  pointInAnyRect,
+  pointInRect,
   pointNearStroke,
   pointNearStrokes,
   pointToSegmentDistance,
+  subtractRectsFromSegment,
+  type Rect,
 } from "../src/geometry";
 import type { StrokeMemo, TextMemo } from "../src/types";
 
@@ -197,5 +201,84 @@ describe("clampToRect / computeMemoDisplayOffset / computeResponsiveScale（全�
     };
     const scale = computeResponsiveScale(300, 1200, 800, [tallLineMemo]);
     expect(scale).toBe(170);
+  });
+});
+
+describe("pointInRect / subtractRectsFromSegment（UI要素の矩形範囲を描画から除外）", () => {
+  const uiRect: Rect = { left: 100, top: 200, right: 200, bottom: 260 };
+
+  it("pointInRect / pointInAnyRectは境界を含む矩形内をtrue、外側や面積0の矩形をfalseにする", () => {
+    expect(pointInRect({ x: 150, y: 230 }, uiRect)).toBe(true);
+    expect(pointInRect({ x: 100, y: 200 }, uiRect)).toBe(true);
+    expect(pointInRect({ x: 200, y: 260 }, uiRect)).toBe(true);
+    expect(pointInRect({ x: 99, y: 230 }, uiRect)).toBe(false);
+    expect(pointInRect({ x: 150, y: 261 }, uiRect)).toBe(false);
+    expect(pointInRect({ x: 10, y: 10 }, { left: 10, top: 10, right: 10, bottom: 20 })).toBe(false);
+    expect(pointInAnyRect({ x: 150, y: 230 }, [uiRect])).toBe(true);
+    expect(pointInAnyRect({ x: 10, y: 10 }, [uiRect])).toBe(false);
+  });
+
+  it("UI矩形に全く触れない線分はそのまま1本返る", () => {
+    const segs = subtractRectsFromSegment({ x: 0, y: 50 }, { x: 300, y: 50 }, [uiRect]);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]).toEqual({ start: { x: 0, y: 50 }, end: { x: 300, y: 50 }, tStart: 0, tEnd: 1 });
+  });
+
+  it("UI矩形の完全に内側にある線分はすべて除外される", () => {
+    const segs = subtractRectsFromSegment({ x: 110, y: 210 }, { x: 190, y: 250 }, [uiRect]);
+    expect(segs).toEqual([]);
+  });
+
+  it("外側からUI矩形へ入る線分は境界の手前までで切れる", () => {
+    const segs = subtractRectsFromSegment({ x: 50, y: 230 }, { x: 150, y: 230 }, [uiRect]);
+    expect(segs).toHaveLength(1);
+    expect(segs[0].start).toEqual({ x: 50, y: 230 });
+    expect(segs[0].end.x).toBeCloseTo(100);
+    expect(segs[0].end.y).toBeCloseTo(230);
+    expect(segs[0].tStart).toBe(0);
+    expect(segs[0].tEnd).toBeCloseTo(0.5);
+  });
+
+  it("UI矩形の内側から外側へ出る線分は境界から先だけが返る", () => {
+    const segs = subtractRectsFromSegment({ x: 150, y: 230 }, { x: 250, y: 230 }, [uiRect]);
+    expect(segs).toHaveLength(1);
+    expect(segs[0].start.x).toBeCloseTo(200);
+    expect(segs[0].start.y).toBeCloseTo(230);
+    expect(segs[0].end).toEqual({ x: 250, y: 230 });
+    expect(segs[0].tStart).toBeCloseTo(0.5);
+    expect(segs[0].tEnd).toBe(1);
+  });
+
+  it("UI矩形を1フレームで飛び越える高速ドラッグでも左右2本に正しく分割される", () => {
+    const segs = subtractRectsFromSegment({ x: 0, y: 230 }, { x: 300, y: 230 }, [uiRect]);
+    expect(segs).toHaveLength(2);
+    expect(segs[0].start).toEqual({ x: 0, y: 230 });
+    expect(segs[0].end.x).toBeCloseTo(100);
+    expect(segs[1].start.x).toBeCloseTo(200);
+    expect(segs[1].end).toEqual({ x: 300, y: 230 });
+  });
+
+  it("縦方向にUI矩形をまたぐ線分も上下2本に分割される", () => {
+    const segs = subtractRectsFromSegment({ x: 150, y: 100 }, { x: 150, y: 360 }, [uiRect]);
+    expect(segs).toHaveLength(2);
+    expect(segs[0].end.y).toBeCloseTo(200);
+    expect(segs[1].start.y).toBeCloseTo(260);
+  });
+
+  it("複数のUI矩形をまとめて横切ると全矩形を避けて3本に分割される", () => {
+    const secondRect: Rect = { left: 300, top: 200, right: 400, bottom: 260 };
+    const segs = subtractRectsFromSegment({ x: 0, y: 230 }, { x: 500, y: 230 }, [secondRect, uiRect]);
+    expect(segs).toHaveLength(3);
+    expect(segs[0].start.x).toBe(0);
+    expect(segs[0].end.x).toBeCloseTo(100);
+    expect(segs[1].start.x).toBeCloseTo(200);
+    expect(segs[1].end.x).toBeCloseTo(300);
+    expect(segs[2].start.x).toBeCloseTo(400);
+    expect(segs[2].end.x).toBe(500);
+  });
+
+  it("長さが0の線分は矩形内なら空、外側なら1本返す", () => {
+    expect(subtractRectsFromSegment({ x: 150, y: 230 }, { x: 150, y: 230 }, [uiRect])).toEqual([]);
+    expect(subtractRectsFromSegment({ x: 10, y: 10 }, { x: 10, y: 10 }, [uiRect])).toHaveLength(1);
   });
 });
