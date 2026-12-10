@@ -17,8 +17,6 @@ html {
 body {
   margin: 0;
   min-height: 100svh;
-  background: var(--paper-canvas);
-  color: var(--ink-solid);
 }
 
 .intro-page {
@@ -49,14 +47,14 @@ body {
 
 .intro-title {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: "Outfit", var(--font-body);
   font-weight: 700;
   /* max / min = 4.5 / 2.75 = 1.64 <= 2.5（200%ズーム準拠） */
   font-size: clamp(2.75rem, 1.85rem + 4vw, 4.5rem);
   line-height: 1;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   /* 末尾の字間ぶんで視覚中心が左に偏るのを補正 */
-  padding-inline-start: 0.06em;
+  padding-inline-start: 0.05em;
   color: var(--ink-95);
   text-wrap: balance;
 }
@@ -73,7 +71,7 @@ body {
 
 .intro-hero-actions {
   /* 8HOUR のディセンダ余白ぶんを含め、キャッチコピーの上下視覚間隔を揃える */
-  margin-top: clamp(1.375rem, 1.15rem + 0.5vw, 1.625rem);
+  margin-top: clamp(1.25rem, 1.05rem + 0.5vw, 1.5rem);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -270,7 +268,7 @@ body {
   text-wrap: pretty;
 }
 
-/* --- デモ動画・静止画フレーム（紙面になじむ1px枠のみ） --------------- */
+/* --- デモ動画・静止画フレーム（紙面と同化しないよう1px枠＋柔らかな影で浮かせる） --- */
 .demo-figure {
   position: relative;
   margin: clamp(1.25rem, 1.1rem + 0.4vw, 1.5rem) 0 0;
@@ -284,7 +282,18 @@ body {
   border-radius: 12px;
   border: 1px solid var(--ink-12);
   background: var(--paper-canvas);
+  box-shadow:
+    0 2px 6px oklch(22% 0.015 55 / 0.05),
+    0 12px 32px -4px oklch(22% 0.015 55 / 0.12);
   overflow: hidden;
+}
+
+@media (prefers-color-scheme: dark) {
+  .demo-stage {
+    box-shadow:
+      0 2px 8px rgb(0 0 0 / 0.28),
+      0 16px 38px -6px rgb(0 0 0 / 0.48);
+  }
 }
 
 .demo-video,
