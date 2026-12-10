@@ -43,7 +43,6 @@
   /* 近距離の締まった影＋遠距離のぼんやりした影の2枚重ね */
   --shadow-card: 0 1px 2px var(--ink-08), 0 4px 14px var(--ink-06);
 
-  --font-display: "Cormorant Garamond", "Times New Roman", Georgia, serif;
   --font-body: "Noto Sans JP", sans-serif;
 }
 

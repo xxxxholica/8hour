@@ -7,9 +7,14 @@
 }
 
 html {
+  --intro-font-sans:
+    "Hiragino Kaku Gothic StdN", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI",
+    "Meiryo", system-ui, sans-serif;
+  --intro-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
   background: var(--paper-canvas);
   color: var(--ink-solid);
-  font-family: var(--font-body);
+  font-family: var(--intro-font-sans);
   line-height: 1.75;
   -webkit-font-smoothing: antialiased;
 }
@@ -47,14 +52,13 @@ body {
 
 .intro-title {
   margin: 0;
-  font-family: "Outfit", var(--font-body);
-  font-weight: 700;
+  font-weight: 900;
   /* max / min = 4.5 / 2.75 = 1.64 <= 2.5（200%ズーム準拠） */
   font-size: clamp(2.75rem, 1.85rem + 4vw, 4.5rem);
-  line-height: 1;
-  letter-spacing: 0.05em;
+  line-height: 1.05;
+  letter-spacing: 0.03em;
   /* 末尾の字間ぶんで視覚中心が左に偏るのを補正 */
-  padding-inline-start: 0.05em;
+  padding-inline-start: 0.03em;
   color: var(--ink-95);
   text-wrap: balance;
 }
@@ -70,8 +74,8 @@ body {
 }
 
 .intro-hero-actions {
-  /* 8HOUR のディセンダ余白ぶんを含め、キャッチコピーの上下視覚間隔を揃える */
-  margin-top: clamp(1.25rem, 1.05rem + 0.5vw, 1.5rem);
+  /* 8HOUR の字形下余白ぶんを含め、キャッチコピーの上下視覚間隔を揃える */
+  margin-top: clamp(1rem, 0.85rem + 0.45vw, 1.3125rem);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -96,6 +100,9 @@ body {
   border: 1px solid var(--ink-solid);
   background: var(--ink-solid);
   color: var(--paper-canvas);
+  box-shadow:
+    0 1px 2px oklch(22% 0.015 55 / 0.08),
+    0 4px 12px -2px oklch(22% 0.015 55 / 0.14);
   font-family: inherit;
   font-size: 0.875rem;
   font-weight: 500;
@@ -108,31 +115,59 @@ body {
     background-color var(--duration-fast) ease,
     border-color var(--duration-fast) ease,
     color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease,
     transform var(--duration-fast) ease;
 }
 
 .intro-cta-secondary {
-  border-color: var(--ink-20);
-  background: transparent;
+  border-color: var(--ink-12);
+  background: #fff;
   color: var(--ink-85);
   letter-spacing: 0.04em;
 }
 
 @media (hover: hover) {
   .intro-cta:hover {
-    opacity: 0.84;
+    opacity: 0.88;
   }
 
   .intro-cta-secondary:hover {
     opacity: 1;
-    border-color: var(--ink-35);
-    background: var(--ink-06);
+    border-color: var(--ink-20);
+    background: var(--paper-1);
     color: var(--ink-solid);
   }
 }
 
 .intro-cta:active {
   transform: scale(0.98);
+  box-shadow: 0 1px 2px oklch(22% 0.015 55 / 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  .intro-cta {
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.3),
+      0 6px 16px -3px rgb(0 0 0 / 0.45);
+  }
+
+  .intro-cta:active {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+  }
+
+  .intro-cta-secondary {
+    border-color: var(--ink-20);
+    background: oklch(31% 0.006 75);
+    color: var(--ink-95);
+  }
+
+  @media (hover: hover) {
+    .intro-cta-secondary:hover {
+      border-color: var(--ink-35);
+      background: oklch(35% 0.006 75);
+      color: var(--ink-solid);
+    }
+  }
 }
 
 :where(.intro-cta, .demo-playback-btn, a):focus-visible {
@@ -240,11 +275,11 @@ body {
 }
 
 .intro-feature-num {
-  font-family: var(--font-display);
-  font-weight: 300;
-  font-size: 1.5rem;
-  line-height: 1;
-  letter-spacing: 0.06em;
+  font-family: var(--intro-font-mono);
+  font-weight: 700;
+  font-size: 1.125rem;
+  line-height: 1.45;
+  letter-spacing: 0.04em;
   color: var(--ink-35);
 }
 
@@ -438,7 +473,7 @@ body {
   }
 
   .intro-feature-num {
-    font-size: 1.25rem;
+    font-size: 1rem;
   }
 
   .demo-stage {
