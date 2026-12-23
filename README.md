@@ -63,18 +63,6 @@ npm run test          # ユニットテスト実行
 npm run check:hygiene # コミット・ファイルの衛生検査
 ```
 
-## コミット・PR の規則
-
-`npm install` で有効化される `.githooks/` と CI の `npm run check:hygiene` で自動検査します。
-
-- **コミットメッセージ**：1行目は `<type>(<scope>): <日本語の要約>` の Conventional Commits 形式で記述し、本文を続ける場合は1行空けます。
-  - 使える `type`：`feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `style`, `build`, `ci`, `revert`, `security`
-  - 1行目の要約には PR 番号 `#123` や鉤括弧・丸括弧を使いません。PR のタイトルも同様です。
-- **トレーラー**：`Co-Authored-By:` は使用可能です。`Claude-Session:` や `https://claude.ai/code/session_...` などのセッション URL・ID はコミットメッセージ・PR 本文・コメントすべてで記載しません。
-- **プライベート情報の禁止**：
-  - コード・スクリプト・ドキュメント・コミット・PR 本文に個人のローカルパスを残しません。
-  - Git の Author / Committer メールアドレスにはローカルホスト名や個人のメールアドレスを使わず、GitHub の `users.noreply.github.com` アドレスを使用します。
-
 ## 開発の経緯
 
 本リポジトリは、jig.jp インターンシップ 2026 でのチーム開発成果物をベースにしています。
