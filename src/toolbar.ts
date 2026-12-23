@@ -385,7 +385,7 @@ export class Toolbar {
       try {
         btn.setPointerCapture(ev.pointerId);
       } catch {
-        // Synthetic events or unsupported environments may reject pointer capture.
+        // 合成イベントや非対応環境でのポインター捕捉拒否を無視する
       }
       this.startClearHold(ev.pointerId);
     });
@@ -487,7 +487,7 @@ export class Toolbar {
           this.clearAllBtn.releasePointerCapture(pointerId);
         }
       } catch {
-        // Ignore if capture was already released.
+        // 既に解放済みの場合は無視する
       }
     }
   }

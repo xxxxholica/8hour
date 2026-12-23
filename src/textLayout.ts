@@ -100,7 +100,7 @@ export function layoutText(
   return { lines, contentWidthPx };
 }
 
-/* --- 行モード（TextMemo.layout === "line"）の行グリッド ---
+/* 行モード（TextMemo.layout === "line"）の行グリッド:
    縦位置は「行の上端」がpitch（行の高さ、正規化単位）の整数倍に揃う。行kは
    y ∈ [k*pitch, (k+1)*pitch]で、ガイド罫（canvasView.render）はその境界に引く。 */
 

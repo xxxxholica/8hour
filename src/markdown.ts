@@ -56,7 +56,7 @@ let renderSeq = 0;
 const latestRenderToken = new WeakMap<Element, number>();
 
 function loadDOMPurify(): Promise<DOMPurifyModule> {
-  // Code-split with Vite so DOMPurify is only downloaded when native setHTML() is missing.
+  // ネイティブ setHTML() 非対応環境でのみ DOMPurify を遅延読み込みさせる
   domPurifyPromise ??= import("dompurify").then((mod) => {
     const resolved = (mod.default ?? mod) as DOMPurifyModule;
     cachedDomPurify = resolved;

@@ -211,7 +211,7 @@ export function saveHistory(undo: Memo[][], redo: Memo[][]): void {
     }
     localStorage.removeItem(HISTORY_KEY);
   } catch {
-    // ignore storage errors
+    // ストレージ制限環境では保存エラーを無視する
   }
 }
 
@@ -267,7 +267,7 @@ export function clearHistory(): void {
   try {
     localStorage.removeItem(HISTORY_KEY);
   } catch {
-    // ignore storage errors
+    // ストレージ制限環境では保存エラーを無視する
   }
 }
 
@@ -290,6 +290,6 @@ export function saveSheetStartedAt(startedAt: number | null): void {
       localStorage.setItem(SHEET_STARTED_AT_KEY, String(startedAt));
     }
   } catch {
-    // ignore storage errors
+    // ストレージ制限環境では保存エラーを無視する
   }
 }

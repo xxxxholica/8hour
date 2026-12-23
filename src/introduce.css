@@ -35,7 +35,7 @@ body {
     max(1.5rem, env(safe-area-inset-left, 0px));
 }
 
-/* --- ファーストビュー（タイトル〜CTAを中央に据え、ゆとりを持って導入する） --- */
+/* ファーストビュー */
 .intro-hero {
   padding-bottom: clamp(2.75rem, 2.25rem + 1.5vw, 3.75rem);
   margin-bottom: clamp(2.75rem, 2.25rem + 1.5vw, 3.75rem);
@@ -199,7 +199,7 @@ body {
   }
 }
 
-/* --- 本文エリア（4つの柱＋制作者コメントボックス） ------------------- */
+/* 本文エリア */
 .intro-main {
   display: flex;
   flex-direction: column;
@@ -303,7 +303,7 @@ body {
   text-wrap: pretty;
 }
 
-/* --- デモ動画・静止画フレーム（紙面と同化しないよう1px枠＋柔らかな影で浮かせる） --- */
+/* デモ動画・静止画フレーム（紙面と同化しないよう1px枠と影で浮かせる） */
 .demo-figure {
   position: relative;
   margin: clamp(1.25rem, 1.1rem + 0.4vw, 1.5rem) 0 0;
@@ -419,7 +419,7 @@ body {
   border-color: transparent transparent transparent currentColor;
 }
 
-/* --- フッター（hinata.works と GitHub） ------------------------------ */
+/* フッター */
 .intro-footer {
   margin-top: clamp(3.5rem, 2.75rem + 1.5vw, 4.5rem);
   display: flex;
@@ -465,7 +465,7 @@ body {
   }
 }
 
-/* --- モバイル微調整 -------------------------------------------------- */
+/* モバイル微調整 */
 @media (max-width: 600px) {
   .intro-feature-head {
     grid-template-columns: 2rem minmax(0, 1fr);
