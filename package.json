@@ -12,12 +12,12 @@
     "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "dompurify": "^3.5.1",
-    "marked": "^18.4.1"
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.4"
   }
 }
